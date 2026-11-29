@@ -1,4 +1,6 @@
 
+BEGIN;
+
 -- Keep onboarding timestamps under database control.
 -- Prevent applicants from supplying custom timestamps or review metadata.
 
@@ -40,3 +42,5 @@ BEFORE INSERT OR UPDATE
 ON public.onboarding_applications
 FOR EACH ROW
 EXECUTE FUNCTION public.enforce_onboarding_application_timestamps();
+
+COMMIT;

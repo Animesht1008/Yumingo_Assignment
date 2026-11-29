@@ -1,3 +1,4 @@
+
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.update_restaurant_order_status(
@@ -73,7 +74,8 @@ BEGIN
             v_expected_status := 'ready_for_pickup'::public.order_status;
 
         ELSE
-            RAISE EXCEPTION 'This order cannot be updated by a restaurant owner';
+            RAISE EXCEPTION
+                'This order cannot be updated by a restaurant owner';
     END CASE;
 
     IF p_new_status <> v_expected_status THEN
@@ -99,6 +101,12 @@ BEGIN
 END;
 $function$;
 
+-- Explicitly assign the SECURITY DEFINER function to postgres.
+ALTER FUNCTION public.update_restaurant_order_status(
+    uuid,
+    public.order_status
+) OWNER TO postgres;
+
 -- Restrict execution to authenticated users and trusted backend roles.
 REVOKE ALL ON FUNCTION public.update_restaurant_order_status(
     uuid,
@@ -115,5 +123,16 @@ COMMENT ON FUNCTION public.update_restaurant_order_status(
     public.order_status
 ) IS
 'Allows a restaurant owner to perform only the valid restaurant-side order status transitions.';
+
+-- Prevent authenticated users from directly changing order status
+-- or updated_at through table-level SQL updates.
+REVOKE UPDATE (status, updated_at)
+ON TABLE public.orders
+FROM authenticated;
+
+-- Remove the old permissive direct-update policy.
+DROP POLICY IF EXISTS
+    "Restaurant owners can update their orders"
+ON public.orders;
 
 COMMIT;

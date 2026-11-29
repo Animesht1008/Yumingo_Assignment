@@ -1,4 +1,6 @@
 
+BEGIN;
+
 -- Harden authenticated update permissions for restaurants and riders.
 -- Allow only business-operational fields to be modified by their owners.
 
@@ -18,7 +20,7 @@ REVOKE UPDATE (
     is_open,
     created_at
 )
-ON public.restaurants
+ON TABLE public.restaurants
 FROM authenticated;
 
 REVOKE UPDATE (
@@ -27,7 +29,7 @@ REVOKE UPDATE (
     is_online,
     created_at
 )
-ON public.riders
+ON TABLE public.riders
 FROM authenticated;
 
 -- 3. Grant only the permitted operational columns.
@@ -36,17 +38,17 @@ GRANT UPDATE (
     address,
     is_open
 )
-ON public.restaurants
+ON TABLE public.restaurants
 TO authenticated;
 
 GRANT UPDATE (
     is_online
 )
-ON public.riders
+ON TABLE public.riders
 TO authenticated;
 
 -- 4. Allow administrators to read applicant profiles.
--- Existing users-can-read-own-profile policy remains unchanged.
+-- The existing users-can-read-own-profile policy remains unchanged.
 DROP POLICY IF EXISTS "Admins can view all profiles"
 ON public.profiles;
 
@@ -57,3 +59,5 @@ TO authenticated
 USING (
     public.is_yumingo_admin()
 );
+
+COMMIT;

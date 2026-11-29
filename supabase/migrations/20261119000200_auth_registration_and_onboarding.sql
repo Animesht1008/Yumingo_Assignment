@@ -1,8 +1,11 @@
 
+BEGIN;
+
 -- ============================================================
 -- Yumingo: Secure registration and partner onboarding
 -- Migration: 20261119000200
 -- ============================================================
+
 
 -- 1. Automatically create customer profiles on Auth signup.
 --    Never trust a role supplied through signup metadata.
@@ -46,7 +49,9 @@ $$;
 
 ALTER FUNCTION public.handle_new_user() OWNER TO postgres;
 
+
 -- Backfill existing Auth users who do not yet have profiles.
+
 INSERT INTO public.profiles (id, full_name, role)
 SELECT
     u.id,
@@ -60,7 +65,9 @@ FROM auth.users AS u
 LEFT JOIN public.profiles AS p ON p.id = u.id
 WHERE p.id IS NULL;
 
+
 -- Install the Auth trigger.
+
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 
 CREATE TRIGGER on_auth_user_created
@@ -105,8 +112,11 @@ CREATE TABLE public.admin_users (
 ALTER TABLE public.admin_users OWNER TO postgres;
 ALTER TABLE public.admin_users ENABLE ROW LEVEL SECURITY;
 
+-- Remove all default and inherited table privileges.
+-- Administrators are verified through SECURITY DEFINER functions.
+
 REVOKE ALL ON TABLE public.admin_users
-FROM PUBLIC, anon, authenticated;
+FROM PUBLIC, anon, authenticated, service_role;
 
 
 -- 4. Administrator verification helper.
@@ -234,6 +244,12 @@ USING (
 -- No direct UPDATE or DELETE policy is provided.
 -- Applications must be reviewed through administrator functions.
 
+-- Remove default table privileges inherited from postgres.
+-- Then grant only the intended operations to authenticated users.
+
+REVOKE ALL ON TABLE public.onboarding_applications
+FROM PUBLIC, anon, authenticated, service_role;
+
 GRANT SELECT, INSERT
 ON TABLE public.onboarding_applications
 TO authenticated;
@@ -278,7 +294,8 @@ BEGIN
     WHERE id = v_application.user_id
     FOR UPDATE;
 
-    IF NOT FOUND OR v_profile_role <> 'customer'::public.user_role THEN
+    IF NOT FOUND
+       OR v_profile_role <> 'customer'::public.user_role THEN
         RAISE EXCEPTION 'Applicant is not eligible for approval';
     END IF;
 
@@ -432,6 +449,9 @@ TO authenticated;
 GRANT EXECUTE ON FUNCTION public.reject_onboarding_application(uuid)
 TO authenticated;
 
+
 -- ============================================================
 -- End of migration
 -- ============================================================
+
+COMMIT;

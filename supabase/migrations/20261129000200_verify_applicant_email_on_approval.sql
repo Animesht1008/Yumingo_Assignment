@@ -1,4 +1,6 @@
 
+BEGIN;
+
 CREATE OR REPLACE FUNCTION public.approve_onboarding_application(
     p_application_id uuid
 )
@@ -13,7 +15,8 @@ DECLARE
 BEGIN
     -- Only administrators can approve applications.
     IF NOT public.is_yumingo_admin() THEN
-        RAISE EXCEPTION 'Administrator access required';
+        RAISE EXCEPTION 'Administrator access required'
+            USING ERRCODE = '42501';
     END IF;
 
     -- Lock the application to prevent concurrent reviews.
@@ -24,11 +27,13 @@ BEGIN
     FOR UPDATE;
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Application not found';
+        RAISE EXCEPTION 'Application not found'
+            USING ERRCODE = 'P0002';
     END IF;
 
     IF v_application.status <> 'pending' THEN
-        RAISE EXCEPTION 'Application has already been reviewed';
+        RAISE EXCEPTION 'Application has already been reviewed'
+            USING ERRCODE = 'P0001';
     END IF;
 
     -- Lock the applicant's profile.
@@ -38,8 +43,10 @@ BEGIN
     WHERE id = v_application.user_id
     FOR UPDATE;
 
-    IF NOT FOUND OR v_profile_role <> 'customer'::public.user_role THEN
-        RAISE EXCEPTION 'Applicant is not eligible for approval';
+    IF NOT FOUND
+       OR v_profile_role <> 'customer'::public.user_role THEN
+        RAISE EXCEPTION 'Applicant is not eligible for approval'
+            USING ERRCODE = '42501';
     END IF;
 
     -- Verify the applicant's email, not the administrator's email.
@@ -49,7 +56,8 @@ BEGIN
         WHERE id = v_application.user_id
           AND email_confirmed_at IS NOT NULL
     ) THEN
-        RAISE EXCEPTION 'Applicant email is not verified';
+        RAISE EXCEPTION 'Applicant email is not verified'
+            USING ERRCODE = '42501';
     END IF;
 
     IF v_application.application_type = 'restaurant' THEN
@@ -104,6 +112,8 @@ BEGIN
             false
         );
 
+    ELSE
+        RAISE EXCEPTION 'Unsupported application type';
     END IF;
 
     -- Mark the application as approved.
@@ -118,3 +128,9 @@ BEGIN
     RETURN p_application_id;
 END;
 $function$;
+
+-- Ensure privileged ownership for SECURITY DEFINER execution.
+ALTER FUNCTION public.approve_onboarding_application(uuid)
+OWNER TO postgres;
+
+COMMIT;

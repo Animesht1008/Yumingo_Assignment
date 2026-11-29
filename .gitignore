@@ -27,3 +27,4 @@ Thumbs.db
 
 # Supabase local CLI metadata
 supabase/.temp/
+supabase/snippets/
