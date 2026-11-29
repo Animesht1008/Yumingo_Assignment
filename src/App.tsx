@@ -10,6 +10,7 @@ import SummaryCard from './components/SummaryCard'
 import OrderCard from './components/OrderCard'
 import RiderDashboard from './components/RiderDashboard'
 import CustomerDashboard from './components/CustomerDashboard'
+import AdminDashboard from './components/AdminDashboard'
 
 import type {
   DatabaseOrder,
@@ -20,19 +21,31 @@ interface RestaurantOrder extends DatabaseOrder {
   customerName: string
 }
 
+type AuthMode = 'login' | 'signup' | 'forgot-password' | 'reset-password'
+
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const authenticatedUserId = session?.user.id
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [authMode, setAuthMode] = useState<AuthMode>('login')
   const [authLoading, setAuthLoading] = useState(false)
+  const [confirmationSent, setConfirmationSent] = useState(false)
+  const [passwordResetSent, setPasswordResetSent] = useState(false)
+  const [passwordResetComplete, setPasswordResetComplete] = useState(false)
+  const [passwordConfirmation, setPasswordConfirmation] = useState('')
 
   const [profileLoading, setProfileLoading] = useState(false)
   const [userRole, setUserRole] = useState<string | null>(null)
+  const [isAdmin, setIsAdmin] = useState(false)
   const [riderAuthorized, setRiderAuthorized] = useState(false)
 
   const [restaurantId, setRestaurantId] = useState<string | null>(null)
+  const [restaurantName, setRestaurantName] = useState('')
+  const [restaurantIsOpen, setRestaurantIsOpen] = useState(false)
+  const [isUpdatingAvailability, setIsUpdatingAvailability] = useState(false)
+  const [availabilityError, setAvailabilityError] = useState('')
   const [restaurantOrders, setRestaurantOrders] = useState<RestaurantOrder[]>([])
   const [ordersLoading, setOrdersLoading] = useState(false)
   const [orderError, setOrderError] = useState('')
@@ -44,7 +57,14 @@ function App() {
   useEffect(() => {
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+    } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setEmail(currentSession?.user.email ?? '')
+        setAuthMode('reset-password')
+        setPasswordResetSent(false)
+        setPasswordResetComplete(false)
+      }
+
       setSession(currentSession)
     })
 
@@ -69,10 +89,32 @@ function App() {
       setProfileLoading(true)
       setAccessError('')
       setUserRole(null)
+      setIsAdmin(false)
       setRiderAuthorized(false)
       setRestaurantId(null)
+      setRestaurantName('')
+      setRestaurantIsOpen(false)
+      setAvailabilityError('')
 
       try {
+        // Admin authorization is checked independently of the profile role.
+        const { data: adminResult, error: adminError } = await supabase.rpc(
+          'is_yumingo_admin',
+        )
+
+        if (adminError) {
+          throw new Error(
+            `Unable to verify administrator access: ${adminError.message}`,
+          )
+        }
+
+        if (!isActive) return
+
+        if (adminResult === true) {
+          setIsAdmin(true)
+          return
+        }
+
         const { data: profile, error: profileError } = await supabase
           .from('profiles')
           .select('role')
@@ -116,7 +158,7 @@ function App() {
           const { data: restaurant, error: restaurantError } =
             await supabase
               .from('restaurants')
-              .select('id')
+              .select('id, name, is_open')
               .eq('owner_id', authenticatedUserId)
               .maybeSingle()
 
@@ -135,6 +177,8 @@ function App() {
           if (!isActive) return
 
           setRestaurantId(restaurant.id)
+          setRestaurantName(restaurant.name)
+          setRestaurantIsOpen(restaurant.is_open)
           return
         }
 
@@ -232,16 +276,17 @@ function App() {
     }
   }, [restaurantId, loadRestaurantOrders])
 
-  // Authenticate the user.
+  // Authenticate an existing user.
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
     setAuthLoading(true)
     setAccessError('')
+    setConfirmationSent(false)
 
     try {
       const { error } = await supabase.auth.signInWithPassword({
-        email,
+        email: email.trim(),
         password,
       })
 
@@ -250,6 +295,115 @@ function App() {
       }
     } catch {
       setAccessError('Unable to sign in. Please try again.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  // Send a password-reset email to the user.
+  async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    setAuthLoading(true)
+    setAccessError('')
+    setPasswordResetSent(false)
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        { redirectTo: window.location.origin },
+      )
+
+      if (error) throw error
+
+      setPasswordResetSent(true)
+    } catch (error) {
+      setAccessError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to send the password-reset email. Please try again.',
+      )
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  // Save the new password after the user opens the recovery link.
+  async function handlePasswordUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    if (password.length < 6) {
+      setAccessError('Your new password must contain at least 6 characters.')
+      return
+    }
+
+    if (password !== passwordConfirmation) {
+      setAccessError('The password fields do not match.')
+      return
+    }
+
+    setAuthLoading(true)
+    setAccessError('')
+
+    try {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw error
+
+      const { error: signOutError } = await supabase.auth.signOut()
+      if (signOutError) throw signOutError
+
+      setPassword('')
+      setPasswordConfirmation('')
+      setAuthMode('login')
+      setPasswordResetComplete(true)
+    } catch (error) {
+      setAccessError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to update your password. Please try again.',
+      )
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  // Register a new customer account.
+  async function handleSignup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    setAuthLoading(true)
+    setAccessError('')
+    setConfirmationSent(false)
+
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
+        },
+      })
+
+      if (error) {
+        throw error
+      }
+
+      if (data.user && !data.session) {
+        setConfirmationSent(true)
+      } else if (data.session) {
+        setAuthMode('login')
+        setConfirmationSent(false)
+      } else {
+        throw new Error(
+          'Account registration could not be completed. Please try again.',
+        )
+      }
+    } catch (error) {
+      setAccessError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to create your account. Please try again.',
+      )
     } finally {
       setAuthLoading(false)
     }
@@ -266,16 +420,64 @@ function App() {
 
     setEmail('')
     setPassword('')
+    setAuthMode('login')
+    setConfirmationSent(false)
+    setPasswordResetSent(false)
+    setPasswordResetComplete(false)
+    setPasswordConfirmation('')
     setUserRole(null)
+    setIsAdmin(false)
     setRiderAuthorized(false)
     setRestaurantId(null)
+    setRestaurantName('')
+    setRestaurantIsOpen(false)
+    setIsUpdatingAvailability(false)
+    setAvailabilityError('')
     setRestaurantOrders([])
     setProfileLoading(false)
     setAccessError('')
     setOrderError('')
   }
 
-  // Update the order status in PostgreSQL.
+  // Update the authenticated restaurant owner's availability in PostgreSQL.
+  async function handleToggleAvailability(): Promise<void> {
+    if (!restaurantId || !authenticatedUserId || isUpdatingAvailability) {
+      return
+    }
+
+    const nextIsOpen = !restaurantIsOpen
+    setIsUpdatingAvailability(true)
+    setAvailabilityError('')
+
+    try {
+      const { data, error } = await supabase
+        .from('restaurants')
+        .update({ is_open: nextIsOpen })
+        .eq('id', restaurantId)
+        .eq('owner_id', authenticatedUserId)
+        .select('id, is_open')
+        .single()
+
+      if (error) {
+        throw new Error(error.message)
+      }
+
+      if (!data) {
+        throw new Error('The restaurant availability could not be updated.')
+      }
+
+      setRestaurantIsOpen(data.is_open)
+    } catch (error) {
+      setAvailabilityError(
+        error instanceof Error
+          ? `Unable to update restaurant availability: ${error.message}`
+          : 'An unexpected error occurred while updating availability.',
+      )
+    } finally {
+      setIsUpdatingAvailability(false)
+    }
+  }
+  // Update the order status through the secure PostgreSQL RPC.
   async function handleStatusChange(
     orderId: string,
     newStatus: DatabaseOrderStatus,
@@ -286,23 +488,20 @@ function App() {
     setUpdatingOrderId(orderId)
 
     try {
-      const { data, error } = await supabase
-        .from('orders')
-        .update({
-          status: newStatus,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', orderId)
-        .eq('restaurant_id', restaurantId)
-        .select('id, status')
-        .single()
+      const { data, error } = await supabase.rpc(
+        'update_restaurant_order_status',
+        {
+          p_order_id: orderId,
+          p_new_status: newStatus,
+        },
+      )
 
       if (error) {
         throw new Error(error.message)
       }
 
       if (!data) {
-        throw new Error('The order could not be updated.')
+        throw new Error('The order status could not be updated.')
       }
 
       await loadRestaurantOrders()
@@ -317,16 +516,38 @@ function App() {
     }
   }
 
-  // Login screen.
-  if (!session) {
+
+  // Authentication and password-recovery screens.
+  if (!session || authMode === 'reset-password') {
+    const isLogin = authMode === 'login'
+    const isSignup = authMode === 'signup'
+    const isForgotPassword = authMode === 'forgot-password'
+    const isResetPassword = authMode === 'reset-password'
+
+    const handleAuthSubmit = isLogin
+      ? handleLogin
+      : isSignup
+        ? handleSignup
+        : isForgotPassword
+          ? handleForgotPassword
+          : handlePasswordUpdate
+
     return (
       <div className="app-container">
         <main className="login-container">
           <div className="login-card">
             <h1>Yumingo</h1>
-            <p>Sign in to access your dashboard.</p>
+            <p>
+              {isLogin
+                ? 'Sign in to access your dashboard.'
+                : isSignup
+                  ? 'Create your Yumingo customer account.'
+                  : isForgotPassword
+                    ? 'Enter your email address and we will send you a password-reset link.'
+                    : 'Choose a new password for your Yumingo account.'}
+            </p>
 
-            <form onSubmit={handleLogin}>
+            <form onSubmit={handleAuthSubmit}>
               <div className="form-group">
                 <label htmlFor="email">Email address</label>
                 <input
@@ -335,21 +556,45 @@ function App() {
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   placeholder="Enter your email"
+                  autoComplete="email"
                   required
+                  disabled={isResetPassword}
                 />
               </div>
 
-              <div className="form-group">
-                <label htmlFor="password">Password</label>
-                <input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Enter your password"
-                  required
-                />
-              </div>
+              {!isForgotPassword && (
+                <div className="form-group">
+                  <label htmlFor="password">
+                    {isResetPassword ? 'New password' : 'Password'}
+                  </label>
+                  <input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder={isResetPassword ? 'Enter your new password' : 'Enter your password'}
+                    autoComplete={isLogin ? 'current-password' : 'new-password'}
+                    minLength={6}
+                    required
+                  />
+                </div>
+              )}
+
+              {isResetPassword && (
+                <div className="form-group">
+                  <label htmlFor="passwordConfirmation">Confirm new password</label>
+                  <input
+                    id="passwordConfirmation"
+                    type="password"
+                    value={passwordConfirmation}
+                    onChange={(event) => setPasswordConfirmation(event.target.value)}
+                    placeholder="Re-enter your new password"
+                    autoComplete="new-password"
+                    minLength={6}
+                    required
+                  />
+                </div>
+              )}
 
               {accessError && (
                 <p className="error-message" role="alert">
@@ -357,10 +602,90 @@ function App() {
                 </p>
               )}
 
+              {confirmationSent && (
+                <p role="status">
+                  Account created successfully! Please check your email inbox and click the confirmation link before signing in.
+                </p>
+              )}
+
+              {passwordResetSent && (
+                <p role="status">
+                  If an account exists for this email, a password-reset link has been sent. Check your inbox.
+                </p>
+              )}
+
+              {passwordResetComplete && (
+                <p role="status">
+                  Your password has been updated successfully. Please sign in with your new password.
+                </p>
+              )}
+
               <button type="submit" disabled={authLoading}>
-                {authLoading ? 'Signing in...' : 'Sign In'}
+                {authLoading
+                  ? isLogin
+                    ? 'Signing in...'
+                    : isSignup
+                      ? 'Creating account...'
+                      : isForgotPassword
+                        ? 'Sending link...'
+                        : 'Updating password...'
+                  : isLogin
+                    ? 'Sign In'
+                    : isSignup
+                      ? 'Create Account'
+                      : isForgotPassword
+                        ? 'Send Reset Link'
+                        : 'Update Password'}
               </button>
             </form>
+
+            {isLogin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('forgot-password')
+                  setAccessError('')
+                  setPasswordResetSent(false)
+                  setPasswordResetComplete(false)
+                  setPassword('')
+                }}
+                disabled={authLoading}
+              >
+                Forgot password?
+              </button>
+            )}
+
+            {!isForgotPassword && !isResetPassword && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(isLogin ? 'signup' : 'login')
+                  setConfirmationSent(false)
+                  setPasswordResetComplete(false)
+                  setAccessError('')
+                  setPassword('')
+                }}
+                disabled={authLoading}
+              >
+                {isLogin ? 'Create a new account' : 'Already have an account? Sign in'}
+              </button>
+            )}
+
+            {(isForgotPassword || isResetPassword) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login')
+                  setAccessError('')
+                  setPassword('')
+                  setPasswordConfirmation('')
+                  setPasswordResetSent(false)
+                }}
+                disabled={authLoading}
+              >
+                Back to sign in
+              </button>
+            )}
           </div>
         </main>
       </div>
@@ -396,6 +721,11 @@ function App() {
         </main>
       </div>
     )
+  }
+
+  // Administrator dashboard.
+  if (isAdmin) {
+    return <AdminDashboard onLogout={handleLogout} />
   }
 
   // Rider dashboard.
@@ -447,7 +777,13 @@ function App() {
 
   return (
     <div className="app-container">
-      <AppHeader onLogout={handleLogout} />
+      <AppHeader
+        onLogout={handleLogout}
+        restaurantName={restaurantName}
+        isOpen={restaurantIsOpen}
+        onToggleAvailability={handleToggleAvailability}
+        isUpdatingAvailability={isUpdatingAvailability}
+      />
 
       <main className="dashboard-content">
         <section className="dashboard-heading">
@@ -464,6 +800,12 @@ function App() {
             {ordersLoading ? 'Refreshing...' : 'Refresh'}
           </button>
         </section>
+
+        {availabilityError && (
+          <p className="error-message" role="alert">
+            {availabilityError}
+          </p>
+        )}
 
         {orderError && (
           <p role="alert">{orderError}</p>

@@ -77,13 +77,16 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
   const [updatingDeliveryOrderId, setUpdatingDeliveryOrderId] =
     useState<string | null>(null)
 
+  const [isOnline, setIsOnline] = useState<boolean | null>(null)
+  const [updatingAvailability, setUpdatingAvailability] = useState(false)
+
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
 
   // Retain the same key when an acceptance request needs to be retried.
   const idempotencyKeys = useRef<Record<string, string>>({})
 
-  // Load available orders and orders already assigned to this rider.
+  // Load rider availability and orders from Supabase.
   const loadOrders = useCallback(async () => {
     try {
       const {
@@ -94,6 +97,21 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
       if (userError || !user) {
         throw new Error('Unable to identify the logged-in rider.')
       }
+
+      // Fetch the rider's persisted availability.
+      const { data: riderData, error: riderError } = await supabase
+        .from('riders')
+        .select('is_online')
+        .eq('id', user.id)
+        .single()
+
+      if (riderError) {
+        throw new Error(
+          `Unable to load rider availability: ${riderError.message}`,
+        )
+      }
+
+      setIsOnline(riderData.is_online)
 
       const { data: availableData, error: availableError } =
         await supabase
@@ -128,7 +146,7 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
       setError(
         err instanceof Error
           ? err.message
-          : 'An unexpected error occurred while loading orders.',
+          : 'An unexpected error occurred while loading dashboard data.',
       )
     }
   }, [])
@@ -152,6 +170,66 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
       isActive = false
     }
   }, [loadOrders])
+
+  // Toggle availability using the authenticated rider's own profile.
+  async function handleToggleAvailability() {
+    if (isOnline === null || updatingAvailability) {
+      return
+    }
+
+    setError('')
+    setMessage('')
+    setUpdatingAvailability(true)
+
+    const nextAvailability = !isOnline
+
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
+
+      if (userError || !user) {
+        throw new Error('Unable to identify the logged-in rider.')
+      }
+
+      const { data, error: updateError } = await supabase
+        .from('riders')
+        .update({ is_online: nextAvailability })
+        .eq('id', user.id)
+        .select('is_online')
+        .single()
+
+      if (updateError) {
+        throw new Error(
+          `Unable to update availability: ${updateError.message}`,
+        )
+      }
+
+      setIsOnline(data.is_online)
+
+      setMessage(
+        data.is_online
+          ? 'You are now online and can accept new deliveries.'
+          : 'You are now offline and will not receive new deliveries.',
+      )
+
+      // Refresh the dashboard after the availability change.
+      await loadOrders()
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'An unexpected error occurred while updating availability.',
+      )
+
+      // Reload the persisted value in case the update succeeded
+      // but the client did not receive the expected response.
+      await loadOrders()
+    } finally {
+      setUpdatingAvailability(false)
+    }
+  }
 
   // Make one acceptance request with a 10-second timeout.
   async function makeAcceptRequest(
@@ -178,7 +256,11 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
 
   // Accept an order with safe retry and timeout recovery.
   async function handleAcceptOrder(orderId: string) {
-    if (acceptingOrderId !== null || updatingDeliveryOrderId !== null) {
+    if (
+      acceptingOrderId !== null ||
+      updatingDeliveryOrderId !== null ||
+      updatingAvailability
+    ) {
       return
     }
 
@@ -299,7 +381,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
           : 'Delivery completed successfully!',
       )
 
-      // Fetch the latest database state.
       await loadOrders()
     } catch (err) {
       setError(
@@ -308,8 +389,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
           : 'An unexpected error occurred while updating delivery status.',
       )
 
-      // Refresh in case the server completed the request
-      // but the client did not receive the expected response.
       await loadOrders()
     } finally {
       setUpdatingDeliveryOrderId(null)
@@ -399,7 +478,9 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
             onClick={() => void handleAcceptOrder(order.id)}
             disabled={
               acceptingOrderId !== null ||
-              updatingDeliveryOrderId !== null
+              updatingDeliveryOrderId !== null ||
+              updatingAvailability ||
+              isOnline !== true
             }
           >
             {acceptingOrderId === order.id
@@ -433,12 +514,75 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
           <div>
             <h2>Rider Dashboard</h2>
             <p>Manage available deliveries and your active orders.</p>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                flexWrap: 'wrap',
+                marginTop: '12px',
+              }}
+            >
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  padding: '7px 12px',
+                  borderRadius: '20px',
+                  background:
+                    isOnline === true ? '#e6f6ef' : '#f1f2f3',
+                  color: isOnline === true ? '#08765b' : '#687872',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                }}
+              >
+                <span
+                  style={{
+                    width: '8px',
+                    height: '8px',
+                    borderRadius: '50%',
+                    background:
+                      isOnline === true ? '#08765b' : '#89939a',
+                  }}
+                />
+                {isOnline === null
+                  ? 'Checking availability...'
+                  : isOnline
+                    ? 'Online'
+                    : 'Offline'}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleAvailability()}
+                disabled={isOnline === null || updatingAvailability || loading}
+                style={{
+                  background: isOnline === true ? '#64748b' : '#08765b',
+                  opacity:
+                    isOnline === null || updatingAvailability || loading
+                      ? 0.6
+                      : 1,
+                  cursor:
+                    isOnline === null || updatingAvailability || loading
+                      ? 'not-allowed'
+                      : 'pointer',
+                }}
+              >
+                {updatingAvailability
+                  ? 'Updating...'
+                  : isOnline === true
+                    ? 'Go Offline'
+                    : 'Go Online'}
+              </button>
+            </div>
           </div>
 
           <button
             type="button"
             onClick={() => void loadOrders()}
-            disabled={loading}
+            disabled={loading || updatingAvailability}
           >
             Refresh
           </button>

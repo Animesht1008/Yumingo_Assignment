@@ -1,9 +1,19 @@
 
 interface AppHeaderProps {
   onLogout: () => void
+  restaurantName: string
+  isOpen: boolean
+  onToggleAvailability: () => void
+  isUpdatingAvailability: boolean
 }
 
-function AppHeader({ onLogout }: AppHeaderProps) {
+function AppHeader({
+  onLogout,
+  restaurantName,
+  isOpen,
+  onToggleAvailability,
+  isUpdatingAvailability,
+}: AppHeaderProps) {
   return (
     <header className="app-header">
       <div className="brand">
@@ -17,14 +27,42 @@ function AppHeader({ onLogout }: AppHeaderProps) {
 
       <div className="restaurant-info">
         <div className="restaurant-details">
-          <strong>Green Leaf Restaurant</strong>
+          <strong>{restaurantName}</strong>
           <span>Restaurant Dashboard</span>
         </div>
 
         <div className="online-status">
-          <span className="status-dot"></span>
-          Online
+          <span
+            className="status-dot"
+            style={{
+              backgroundColor: isOpen ? '#16A34A' : '#DC2626',
+            }}
+          />
+          {isOpen ? 'Online' : 'Offline'}
         </div>
+
+        <button
+          type="button"
+          onClick={onToggleAvailability}
+          disabled={isUpdatingAvailability}
+          style={{
+            backgroundColor: isOpen ? '#DC2626' : '#14765B',
+            color: '#FFFFFF',
+            border: 'none',
+            borderRadius: '8px',
+            padding: '10px 14px',
+            fontSize: '13px',
+            fontWeight: 600,
+            cursor: isUpdatingAvailability ? 'not-allowed' : 'pointer',
+            opacity: isUpdatingAvailability ? 0.6 : 1,
+          }}
+        >
+          {isUpdatingAvailability
+            ? 'Updating...'
+            : isOpen
+              ? 'Go Offline'
+              : 'Go Online'}
+        </button>
 
         <button
           type="button"

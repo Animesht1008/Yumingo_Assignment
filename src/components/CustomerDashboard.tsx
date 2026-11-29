@@ -1,6 +1,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, FormEvent } from 'react'
 
 import { supabase } from '../lib/supabase'
 
@@ -43,6 +43,17 @@ interface CustomerOrder {
   created_at: string
   restaurants: { name: string } | null
   order_items: CustomerOrderItem[]
+}
+
+type ApplicationType = 'restaurant' | 'rider'
+type ApplicationStatus = 'pending' | 'approved' | 'rejected'
+
+interface OnboardingApplication {
+  id: string
+  application_type: ApplicationType
+  status: ApplicationStatus
+  created_at: string
+  reviewed_at: string | null
 }
 
 const styles: Record<string, CSSProperties> = {
@@ -119,6 +130,29 @@ const styles: Record<string, CSSProperties> = {
     borderRadius: '8px',
     marginBottom: '18px',
   },
+  field: {
+    display: 'grid',
+    gap: '7px',
+    marginBottom: '15px',
+  },
+  input: {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '11px 12px',
+    border: '1px solid #d5dfda',
+    borderRadius: '7px',
+    fontSize: '14px',
+    color: '#172b25',
+    background: '#ffffff',
+  },
+  status: {
+    display: 'inline-block',
+    padding: '5px 10px',
+    borderRadius: '20px',
+    fontSize: '12px',
+    fontWeight: 700,
+    textTransform: 'capitalize',
+  },
 }
 
 function formatPrice(priceCents: number): string {
@@ -130,6 +164,18 @@ function formatDate(date: string): string {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
+}
+
+function getStatusStyle(status: ApplicationStatus): CSSProperties {
+  if (status === 'approved') {
+    return { background: '#e4f7ed', color: '#087443' }
+  }
+
+  if (status === 'rejected') {
+    return { background: '#feecec', color: '#b42318' }
+  }
+
+  return { background: '#fff4d6', color: '#8a5b00' }
 }
 
 function CustomerDashboard({
@@ -150,6 +196,19 @@ function CustomerDashboard({
 
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+
+  // Onboarding state
+  const [application, setApplication] =
+    useState<OnboardingApplication | null>(null)
+  const [loadingApplication, setLoadingApplication] = useState(true)
+  const [submittingApplication, setSubmittingApplication] = useState(false)
+  const [applicationType, setApplicationType] =
+    useState<ApplicationType>('restaurant')
+  const [restaurantName, setRestaurantName] = useState('')
+  const [restaurantAddress, setRestaurantAddress] = useState('')
+  const [vehicleType, setVehicleType] = useState('')
+  const [applicationError, setApplicationError] = useState('')
+  const [applicationSuccess, setApplicationSuccess] = useState('')
 
   const selectedRestaurant = restaurants.find(
     (restaurant) => restaurant.id === selectedRestaurantId,
@@ -279,15 +338,46 @@ function CustomerDashboard({
     }
   }, [customerId])
 
+  // Load the customer's most recent onboarding application.
+  const loadApplication = useCallback(async () => {
+    setLoadingApplication(true)
+    setApplicationError('')
+
+    try {
+      const { data, error: fetchError } = await supabase
+        .from('onboarding_applications')
+        .select(
+          'id, application_type, status, created_at, reviewed_at',
+        )
+        .eq('user_id', customerId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (fetchError) throw fetchError
+
+      setApplication(data as OnboardingApplication | null)
+    } catch (err) {
+      setApplicationError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load your application status.',
+      )
+    } finally {
+      setLoadingApplication(false)
+    }
+  }, [customerId])
+
   // Defer initial data loading until after the effects complete.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadRestaurants()
       void loadOrders()
+      void loadApplication()
     }, 0)
 
     return () => window.clearTimeout(timer)
-  }, [loadRestaurants, loadOrders])
+  }, [loadRestaurants, loadOrders, loadApplication])
 
   // Reload menu whenever the selected restaurant changes.
   useEffect(() => {
@@ -334,8 +424,7 @@ function CustomerDashboard({
       return updated
     })
   }
-
-  // Place an order using the server-side price calculation RPC.
+  // Place an order with persistent checkout idempotency.
   async function handlePlaceOrder() {
     if (!selectedRestaurantId || cartItems.length === 0) return
 
@@ -343,17 +432,38 @@ function CustomerDashboard({
     setError('')
     setSuccess('')
 
-    try {
-      const items = cartItems.map(({ menuItem, quantity }) => ({
+    // Sort items to generate a stable identity for the same cart.
+    const items = cartItems
+      .map(({ menuItem, quantity }) => ({
         menu_item_id: menuItem.id,
         quantity,
       }))
+      .sort((a, b) => a.menu_item_id.localeCompare(b.menu_item_id))
+
+    // This storage key identifies this exact checkout.
+    // It allows the same idempotency key to survive a page refresh.
+    const checkoutSignature = JSON.stringify({
+      restaurantId: selectedRestaurantId,
+      items,
+    })
+
+    const storageKey =
+      `yumingo:checkout:${customerId}:${checkoutSignature}`
+
+    try {
+      let idempotencyKey = sessionStorage.getItem(storageKey)
+
+      if (!idempotencyKey) {
+        idempotencyKey = crypto.randomUUID()
+        sessionStorage.setItem(storageKey, idempotencyKey)
+      }
 
       const { data, error: orderError } = await supabase.rpc(
         'place_order',
         {
           p_restaurant_id: selectedRestaurantId,
           p_items: items,
+          p_idempotency_key: idempotencyKey,
         },
       )
 
@@ -363,6 +473,9 @@ function CustomerDashboard({
         throw new Error('The order was not created. Please try again.')
       }
 
+      // Remove the key only after the server confirms success.
+      sessionStorage.removeItem(storageKey)
+
       setCart({})
       setSuccess(
         `Your order has been placed successfully! Order ID: ${data}`,
@@ -370,6 +483,8 @@ function CustomerDashboard({
 
       await loadOrders()
     } catch (err) {
+      // Keep the key after an uncertain failure.
+      // Retrying the same cart will reuse the same key.
       setError(
         err instanceof Error
           ? `Unable to place order: ${err.message}`
@@ -377,6 +492,89 @@ function CustomerDashboard({
       )
     } finally {
       setPlacingOrder(false)
+    }
+  }
+
+  // Submit a restaurant-owner or rider application.
+  async function handleApplicationSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    setApplicationError('')
+    setApplicationSuccess('')
+
+    if (application?.status === 'pending' || application?.status === 'approved') {
+      setApplicationError(
+        'You already have an active or approved application.',
+      )
+      return
+    }
+
+    if (applicationType === 'restaurant') {
+      if (!restaurantName.trim() || !restaurantAddress.trim()) {
+        setApplicationError('Please enter the restaurant name and address.')
+        return
+      }
+    } else if (!vehicleType.trim()) {
+      setApplicationError('Please enter your vehicle type.')
+      return
+    }
+
+    setSubmittingApplication(true)
+
+    try {
+      const applicationPayload = {
+        user_id: customerId,
+        application_type: applicationType,
+        restaurant_name:
+          applicationType === 'restaurant' ? restaurantName.trim() : null,
+        restaurant_address:
+          applicationType === 'restaurant' ? restaurantAddress.trim() : null,
+        vehicle_type:
+          applicationType === 'rider' ? vehicleType.trim() : null,
+      }
+
+      const { error: insertError } = await supabase
+        .from('onboarding_applications')
+        .insert(applicationPayload)
+
+      if (insertError) {
+        if (
+          insertError.code === '23505' ||
+          insertError.message.toLowerCase().includes('idx_one_pending')
+        ) {
+          throw new Error(
+            'You already have a pending application. Please refresh your application status.',
+          )
+        }
+
+        if (
+          insertError.message.toLowerCase().includes('verified') ||
+          insertError.message.toLowerCase().includes('email')
+        ) {
+          throw new Error(
+            'Please verify your email address before submitting an application.',
+          )
+        }
+
+        throw insertError
+      }
+
+      setApplicationSuccess(
+        'Your application has been submitted successfully. You can track its status below.',
+      )
+      setRestaurantName('')
+      setRestaurantAddress('')
+      setVehicleType('')
+
+      await loadApplication()
+    } catch (err) {
+      setApplicationError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to submit your application. Please try again.',
+      )
+    } finally {
+      setSubmittingApplication(false)
     }
   }
 
@@ -389,6 +587,11 @@ function CustomerDashboard({
       setLoggingOut(false)
     }
   }
+
+  const canSubmitApplication =
+    !loadingApplication &&
+    application?.status !== 'pending' &&
+    application?.status !== 'approved'
 
   return (
     <div style={styles.page}>
@@ -428,7 +631,216 @@ function CustomerDashboard({
           </div>
         )}
 
-        <section>
+        {/* Restaurant and rider onboarding */}
+        <section style={styles.section}>
+          <h2>Join Yumingo</h2>
+          <p style={styles.muted}>
+            Apply to register your restaurant or become a delivery rider.
+            Applications are reviewed by the Yumingo administration team.
+          </p>
+
+          {applicationError && (
+            <div style={styles.error} role="alert">
+              {applicationError}
+            </div>
+          )}
+
+          {applicationSuccess && (
+            <div style={styles.success} role="status">
+              {applicationSuccess}
+            </div>
+          )}
+
+          {loadingApplication ? (
+            <div style={styles.card}>
+              <p style={styles.muted}>Loading your application status...</p>
+            </div>
+          ) : (
+            <>
+              {application && (
+                <div style={{ ...styles.card, marginBottom: '16px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '12px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <strong>
+                      {application.application_type === 'restaurant'
+                        ? 'Restaurant Owner Application'
+                        : 'Delivery Rider Application'}
+                    </strong>
+
+                    <span
+                      style={{
+                        ...styles.status,
+                        ...getStatusStyle(application.status),
+                      }}
+                    >
+                      {application.status}
+                    </span>
+                  </div>
+
+                  <p style={styles.muted}>
+                    Submitted: {formatDate(application.created_at)}
+                  </p>
+
+                  {application.reviewed_at && (
+                    <p style={styles.muted}>
+                      Reviewed: {formatDate(application.reviewed_at)}
+                    </p>
+                  )}
+
+                  {application.status === 'pending' && (
+                    <p style={styles.muted}>
+                      Your application is awaiting review. You can continue
+                      using your customer account while it is being reviewed.
+                    </p>
+                  )}
+
+                  {application.status === 'approved' && (
+                    <p style={styles.muted}>
+                      Your application has been approved. Sign out and sign
+                      back in if your account dashboard has not updated yet.
+                    </p>
+                  )}
+
+                  {application.status === 'rejected' && (
+                    <p style={styles.muted}>
+                      Your previous application was rejected. You may submit
+                      a new application below.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {canSubmitApplication ? (
+                <form
+                  style={styles.card}
+                  onSubmit={(event) => void handleApplicationSubmit(event)}
+                >
+                  <h3 style={{ marginTop: 0 }}>New application</h3>
+
+                  <div style={styles.field}>
+                    <label htmlFor="application-type">
+                      I want to join as
+                    </label>
+                    <select
+                      id="application-type"
+                      value={applicationType}
+                      onChange={(event) =>
+                        setApplicationType(
+                          event.target.value as ApplicationType,
+                        )
+                      }
+                      style={styles.input}
+                      disabled={submittingApplication}
+                    >
+                      <option value="restaurant">Restaurant Owner</option>
+                      <option value="rider">Delivery Rider</option>
+                    </select>
+                  </div>
+
+                  {applicationType === 'restaurant' ? (
+                    <>
+                      <div style={styles.field}>
+                        <label htmlFor="restaurant-name">
+                          Restaurant name
+                        </label>
+                        <input
+                          id="restaurant-name"
+                          type="text"
+                          value={restaurantName}
+                          onChange={(event) =>
+                            setRestaurantName(event.target.value)
+                          }
+                          placeholder="Enter your restaurant name"
+                          style={styles.input}
+                          maxLength={150}
+                          required
+                          disabled={submittingApplication}
+                        />
+                      </div>
+
+                      <div style={styles.field}>
+                        <label htmlFor="restaurant-address">
+                          Restaurant address
+                        </label>
+                        <textarea
+                          id="restaurant-address"
+                          value={restaurantAddress}
+                          onChange={(event) =>
+                            setRestaurantAddress(event.target.value)
+                          }
+                          placeholder="Enter the complete restaurant address"
+                          style={{
+                            ...styles.input,
+                            minHeight: '90px',
+                            resize: 'vertical',
+                          }}
+                          maxLength={500}
+                          required
+                          disabled={submittingApplication}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div style={styles.field}>
+                      <label htmlFor="vehicle-type">Vehicle type</label>
+                      <select
+                        id="vehicle-type"
+                        value={vehicleType}
+                        onChange={(event) => setVehicleType(event.target.value)}
+                        style={styles.input}
+                        required
+                        disabled={submittingApplication}
+                      >
+                        <option value="">Select your vehicle</option>
+                        <option value="Bicycle">Bicycle</option>
+                        <option value="Motorcycle">Motorcycle</option>
+                        <option value="Scooter">Scooter</option>
+                        <option value="Electric Vehicle">Electric Vehicle</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <p style={styles.muted}>
+                    Your application will be reviewed by an administrator.
+                    Your account permissions will only change after approval.
+                  </p>
+
+                  <button
+                    type="submit"
+                    style={{
+                      ...styles.button,
+                      opacity: submittingApplication ? 0.6 : 1,
+                    }}
+                    disabled={submittingApplication}
+                  >
+                    {submittingApplication
+                      ? 'Submitting application...'
+                      : 'Submit application'}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  style={styles.secondaryButton}
+                  onClick={() => void loadApplication()}
+                  disabled={loadingApplication}
+                >
+                  Refresh application status
+                </button>
+              )}
+            </>
+          )}
+        </section>
+
+        <section style={styles.section}>
           <h2>Restaurants</h2>
 
           {loadingRestaurants ? (
