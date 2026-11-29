@@ -24,11 +24,11 @@ interface RestaurantDashboardProps {
   orderError: string
   updatingOrderId: string | null
   onLogout: () => void
-  onToggleAvailability: () => void
+  onToggleAvailability: () => Promise<void>
   onRefreshOrders: () => void
   onStatusChange: (
     orderId: string,
-    newStatus: DatabaseOrderStatus,
+    status: DatabaseOrderStatus,
   ) => Promise<void>
 }
 
@@ -62,7 +62,7 @@ function RestaurantDashboard({
   ).length
 
   return (
-    <div className="app-container">
+    <div className="app-container restaurant-dashboard">
       <AppHeader
         onLogout={onLogout}
         restaurantName={restaurantName}
@@ -71,75 +71,154 @@ function RestaurantDashboard({
         isUpdatingAvailability={isUpdatingAvailability}
       />
 
-      <main className="dashboard-content">
-        <section className="dashboard-heading">
-          <div>
-            <h2>Restaurant Dashboard</h2>
-            <p>Manage incoming orders and track their progress.</p>
+      <main className="restaurant-main">
+        <section className="restaurant-page-heading">
+          <div className="restaurant-heading-copy">
+            <span className="restaurant-eyebrow">
+              RESTAURANT MANAGEMENT
+            </span>
+
+            <h1>Restaurant Dashboard</h1>
+
+            <p>
+              Manage your menu, handle incoming orders, and
+              keep track of your restaurant's activity.
+            </p>
           </div>
 
           <button
             type="button"
-            onClick={onRefreshOrders}
+            className="restaurant-refresh-button"
+            onClick={() => void onRefreshOrders()}
             disabled={ordersLoading}
           >
-            {ordersLoading ? 'Refreshing...' : 'Refresh'}
+            <span className="restaurant-refresh-icon" aria-hidden="true">
+              ↻
+            </span>
+            {ordersLoading ? 'Refreshing...' : 'Refresh Orders'}
           </button>
         </section>
 
         {availabilityError && (
-          <p className="error-message" role="alert">
+          <div
+            className="restaurant-alert restaurant-alert-error"
+            role="alert"
+          >
             {availabilityError}
-          </p>
+          </div>
         )}
 
         {orderError && (
-          <p role="alert">{orderError}</p>
+          <div
+            className="restaurant-alert restaurant-alert-error"
+            role="alert"
+          >
+            {orderError}
+          </div>
         )}
 
-        <section className="summary-grid">
-          <SummaryCard
-            title="New Orders"
-            value={newOrders}
-            description="Orders waiting for acceptance"
-            variant="pending"
-          />
+        <section className="restaurant-overview">
+          <div className="restaurant-section-heading">
+            <div>
+              <h2>Order Overview</h2>
+              <p>A quick look at your current orders.</p>
+            </div>
 
-          <SummaryCard
-            title="Preparing"
-            value={preparingOrders}
-            description="Accepted or being prepared"
-            variant="preparing"
-          />
+            <div className="restaurant-live-indicator">
+              <span className="restaurant-live-dot" />
+              Live overview
+            </div>
+          </div>
 
-          <SummaryCard
-            title="Ready for Pickup"
-            value={readyOrders}
-            description="Orders waiting for a rider"
-            variant="ready"
-          />
+          <div className="restaurant-summary-grid">
+            <SummaryCard
+              title="New Orders"
+              value={newOrders}
+              description="Orders waiting for acceptance"
+              variant="pending"
+            />
+
+            <SummaryCard
+              title="Preparing"
+              value={preparingOrders}
+              description="Accepted or being prepared"
+              variant="preparing"
+            />
+
+            <SummaryCard
+              title="Ready for Pickup"
+              value={readyOrders}
+              description="Orders waiting for a rider"
+              variant="ready"
+            />
+          </div>
         </section>
 
-        <RestaurantMenuManager restaurantId={restaurantId} />
+        <section className="restaurant-menu-section">
+          <RestaurantMenuManager restaurantId={restaurantId} />
+        </section>
 
-        <section className="orders-section">
-          <h2>Restaurant Orders</h2>
+        <section className="restaurant-orders-section">
+          <div className="restaurant-orders-heading">
+            <div>
+              <span className="restaurant-eyebrow">
+                ORDER MANAGEMENT
+              </span>
+
+              <h2>Restaurant Orders</h2>
+
+              <p>
+                Review customer orders and update their progress.
+              </p>
+            </div>
+
+            <span className="restaurant-order-count">
+              {restaurantOrders.length}{' '}
+              {restaurantOrders.length === 1 ? 'Order' : 'Orders'}
+            </span>
+          </div>
 
           {ordersLoading ? (
-            <p>Loading restaurant orders...</p>
+            <div className="restaurant-empty-state">
+              <div
+                className="restaurant-loading-spinner"
+                aria-hidden="true"
+              />
+              <h3>Loading orders</h3>
+              <p>Please wait while we fetch your latest orders.</p>
+            </div>
           ) : restaurantOrders.length === 0 ? (
-            <div className="empty-state">
+            <div className="restaurant-empty-state">
+              <div
+                className="restaurant-empty-icon"
+                aria-hidden="true"
+              >
+                🍽️
+              </div>
+
               <h3>No orders yet</h3>
-              <p>New customer orders will appear here.</p>
+
+              <p>
+                New customer orders will appear here once
+                someone places an order.
+              </p>
+
+              <button
+                type="button"
+                className="restaurant-empty-refresh"
+                onClick={() => void onRefreshOrders()}
+              >
+                Refresh Orders
+              </button>
             </div>
           ) : (
-            <div className="orders-list">
+            <div className="restaurant-orders-list">
               {restaurantOrders.map((order) => (
                 <div
                   key={order.id}
                   className={
                     updatingOrderId === order.id
-                      ? 'order-updating'
+                      ? 'restaurant-order-updating'
                       : ''
                   }
                 >
@@ -154,8 +233,9 @@ function RestaurantDashboard({
         </section>
       </main>
 
-      <footer className="app-footer">
-        Yumingo Restaurant Application
+      <footer className="restaurant-footer">
+        <span>Yumingo</span>
+        <span>Restaurant Management</span>
       </footer>
     </div>
   )

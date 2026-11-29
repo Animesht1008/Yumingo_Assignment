@@ -29,7 +29,6 @@ export default function RestaurantMenuManager({
   const [price, setPrice] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
 
-  // Refresh menu items after adding, editing, or deleting.
   const loadMenuItems = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -52,7 +51,6 @@ export default function RestaurantMenuManager({
     setLoading(false)
   }, [restaurantId])
 
-  // Initial menu fetch.
   useEffect(() => {
     let isActive = true
 
@@ -239,6 +237,7 @@ export default function RestaurantMenuManager({
     <section className="menu-manager">
       <div className="menu-manager-heading">
         <div>
+          <span className="menu-section-eyebrow">YOUR RESTAURANT</span>
           <h2>Menu Management</h2>
           <p>
             Add, update, and manage the availability of your menu items.
@@ -251,7 +250,19 @@ export default function RestaurantMenuManager({
       </div>
 
       <form className="menu-form" onSubmit={handleSubmit}>
-        <h3>{editingId ? 'Edit Menu Item' : 'Add New Menu Item'}</h3>
+        <div className="menu-form-heading">
+          <div className="menu-form-icon" aria-hidden="true">
+            +
+          </div>
+          <div>
+            <h3>{editingId ? 'Edit Menu Item' : 'Add New Menu Item'}</h3>
+            <p>
+              {editingId
+                ? 'Update the details of this menu item.'
+                : 'Add a new dish to your restaurant menu.'}
+            </p>
+          </div>
+        </div>
 
         <div className="menu-form-fields">
           <div className="form-group">
@@ -308,7 +319,11 @@ export default function RestaurantMenuManager({
         </div>
       </form>
 
-      {error && <p className="error-message">{error}</p>}
+      {error && (
+        <p className="error-message" role="alert">
+          {error}
+        </p>
+      )}
 
       {success && (
         <p className="menu-success" role="status">
@@ -317,12 +332,23 @@ export default function RestaurantMenuManager({
       )}
 
       <div className="menu-items-list">
-        <h3>Your Menu Items</h3>
+        <div className="menu-items-heading">
+          <div>
+            <h3>Your Menu Items</h3>
+            <p>Manage the dishes currently listed by your restaurant.</p>
+          </div>
+        </div>
 
         {loading ? (
-          <p>Loading menu items...</p>
+          <div className="menu-loading-state">
+            <span className="menu-loading-spinner" />
+            <p>Loading menu items...</p>
+          </div>
         ) : items.length === 0 ? (
           <div className="empty-state">
+            <div className="menu-empty-icon" aria-hidden="true">
+              🍽️
+            </div>
             <h3>No menu items yet</h3>
             <p>Add your first menu item using the form above.</p>
           </div>
@@ -331,21 +357,24 @@ export default function RestaurantMenuManager({
             {items.map((item) => (
               <article className="menu-item-card" key={item.id}>
                 <div className="menu-item-details">
-                  <h4>{item.name}</h4>
+                  <div className="menu-item-title-row">
+                    <h4>{item.name}</h4>
+
+                    <span
+                      className={
+                        item.is_available
+                          ? 'menu-availability available'
+                          : 'menu-availability unavailable'
+                      }
+                    >
+                      <span className="menu-availability-dot" />
+                      {item.is_available ? 'Available' : 'Unavailable'}
+                    </span>
+                  </div>
 
                   <strong>
                     ₹{(item.price_cents / 100).toFixed(2)}
                   </strong>
-
-                  <span
-                    className={
-                      item.is_available
-                        ? 'menu-availability available'
-                        : 'menu-availability unavailable'
-                    }
-                  >
-                    {item.is_available ? 'Available' : 'Unavailable'}
-                  </span>
                 </div>
 
                 <div className="menu-item-actions">

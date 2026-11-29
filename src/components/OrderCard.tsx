@@ -18,10 +18,13 @@ interface OrderCardProps {
 }
 
 const nextAction: Partial<
-  Record<DatabaseOrderStatus, {
-    label: string
-    nextStatus: DatabaseOrderStatus
-  }>
+  Record<
+    DatabaseOrderStatus,
+    {
+      label: string
+      nextStatus: DatabaseOrderStatus
+    }
+  >
 > = {
   placed: {
     label: 'Accept Order',
@@ -67,54 +70,69 @@ function OrderCard({ order, onStatusChange }: OrderCardProps) {
   }
 
   return (
-    <article className="order-card">
-      <div className="order-top">
-        <div>
-          <h3>Order #{order.id.slice(0, 8)}</h3>
-          <p>{order.customerName}</p>
+    <article className="order-card restaurant-order-card">
+      <div className="restaurant-order-main">
+        <div className="restaurant-order-identity">
+          <div className="restaurant-order-title-row">
+            <h3>Order #{order.id.slice(0, 8)}</h3>
+
+            <span
+              className={`order-status restaurant-order-status status-${order.status.replaceAll('_', '-')}`}
+            >
+              {statusLabels[order.status]}
+            </span>
+          </div>
+
+          <p className="restaurant-order-customer">
+            <span className="restaurant-order-customer-label">
+              Customer
+            </span>
+            {order.customerName}
+          </p>
         </div>
 
-        <span
-          className={`order-status ${order.status.replaceAll('_', '-')}`}
-        >
-          {statusLabels[order.status]}
-        </span>
+        <div className="restaurant-order-items">
+          <span className="restaurant-order-label">Order items</span>
+
+          <div className="restaurant-order-item-list">
+            {order.order_items.map((item) => (
+              <p key={item.id}>
+                <span className="restaurant-item-quantity">
+                  {item.quantity} ×
+                </span>
+                {item.item_name}
+              </p>
+            ))}
+          </div>
+        </div>
+
+        <div className="restaurant-order-total">
+          <span className="restaurant-order-label">Order total</span>
+          <strong>₹{(order.total_cents / 100).toFixed(2)}</strong>
+        </div>
+
+        <div className="restaurant-order-date">
+          <span className="restaurant-order-label">Placed on</span>
+          <span>{new Date(order.created_at).toLocaleString()}</span>
+        </div>
       </div>
 
-      <div className="order-items">
-        {order.order_items.map((item) => (
-          <p key={item.id}>
-            {item.quantity} × {item.item_name}
-          </p>
-        ))}
-      </div>
-
-      <div className="order-bottom">
-        <strong>
-          ₹{(order.total_cents / 100).toFixed(2)}
-        </strong>
-
-        <span>
-          {new Date(order.created_at).toLocaleString()}
-        </span>
-      </div>
-
-      <div className="order-actions">
+      <div className="restaurant-order-actions">
         {action ? (
           <button
             type="button"
-            className="primary-button"
+            className="restaurant-order-action-button"
             onClick={() => void handleStatusUpdate()}
             disabled={updating}
           >
             {updating ? 'Updating...' : action.label}
           </button>
         ) : order.status === 'ready_for_pickup' ? (
-          <span className="waiting-message">
+          <span className="restaurant-order-waiting">
             Waiting for rider assignment
           </span>
         ) : (
-          <span className="waiting-message">
+          <span className="restaurant-order-waiting">
             {statusLabels[order.status]}
           </span>
         )}

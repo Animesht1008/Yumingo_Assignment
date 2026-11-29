@@ -1,18 +1,10 @@
 
-// ============================================
-// SUMMARY CARD COMPONENT
-// ============================================
-
-// Define the visual variants supported by this component.
-// Each variant corresponds to an existing CSS class.
 type SummaryCardVariant =
   | 'default'
   | 'pending'
   | 'preparing'
   | 'ready'
 
-// Define the data that the parent component
-// must provide to SummaryCard through props.
 interface SummaryCardProps {
   title: string
   value: number
@@ -20,45 +12,61 @@ interface SummaryCardProps {
   variant?: SummaryCardVariant
 }
 
-// ============================================
-// MAIN SUMMARY CARD COMPONENT
-// ============================================
+const variantConfig: Record<
+  SummaryCardVariant,
+  {
+    className: string
+    indicator: string
+  }
+> = {
+  default: {
+    className: 'summary-default',
+    indicator: '●',
+  },
+  pending: {
+    className: 'summary-pending',
+    indicator: '●',
+  },
+  preparing: {
+    className: 'summary-preparing',
+    indicator: '●',
+  },
+  ready: {
+    className: 'summary-ready',
+    indicator: '●',
+  },
+}
 
-// Destructure the props to access their individual values.
 function SummaryCard({
   title,
   value,
   description,
   variant = 'default',
 }: SummaryCardProps) {
-
-  // Convert the selected variant into the appropriate CSS class.
-  const variantClass = {
-    default: '',
-    pending: 'pending-card',
-    preparing: 'preparing-card',
-    ready: 'ready-card',
-  }[variant]
+  const config = variantConfig[variant]
 
   return (
+    <article
+      className={`summary-card restaurant-summary-card ${config.className}`}
+    >
+      <div className="restaurant-summary-top">
+        <span className="summary-label">{title}</span>
 
-    // The CSS class changes according to the card variant.
-    <div className={`summary-card ${variantClass}`}>
+        <span
+          className="restaurant-summary-indicator"
+          aria-hidden="true"
+        >
+          {config.indicator}
+        </span>
+      </div>
 
-      {/* Display the card title */}
-      <span className="summary-label">
-        {title}
-      </span>
+      <h3 className="restaurant-summary-value">{value}</h3>
 
-      {/* Display the dynamic numerical value */}
-      <h3>{value}</h3>
-
-      {/* Display the supporting description */}
-      <p>{description}</p>
-
-    </div>
+      <p className="restaurant-summary-description">
+        {description}
+      </p>
+    </article>
   )
 }
 
-// Export the component so App.tsx can reuse it.
 export default SummaryCard

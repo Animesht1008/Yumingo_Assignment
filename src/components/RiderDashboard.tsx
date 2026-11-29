@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import type { DatabaseOrder } from '../types/databaseOrder'
 
 interface RiderDashboardProps {
-  onLogout: () => void
+  onLogout: () => Promise<void>
 }
 
 interface RiderOrder extends DatabaseOrder {
@@ -83,10 +83,8 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
 
-  // Retain the same key when an acceptance request needs to be retried.
   const idempotencyKeys = useRef<Record<string, string>>({})
 
-  // Load rider availability and orders from Supabase.
   const loadOrders = useCallback(async () => {
     try {
       const {
@@ -98,7 +96,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
         throw new Error('Unable to identify the logged-in rider.')
       }
 
-      // Fetch the rider's persisted availability.
       const { data: riderData, error: riderError } = await supabase
         .from('riders')
         .select('is_online')
@@ -142,6 +139,7 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
 
       setAvailableOrders((availableData ?? []) as unknown as RiderOrder[])
       setActiveOrders((activeData ?? []) as unknown as RiderOrder[])
+      setError('')
     } catch (err) {
       setError(
         err instanceof Error
@@ -151,7 +149,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
     }
   }, [])
 
-  // Load dashboard data when the rider dashboard opens.
   useEffect(() => {
     let isActive = true
 
@@ -171,7 +168,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
     }
   }, [loadOrders])
 
-  // Toggle availability using the authenticated rider's own profile.
   async function handleToggleAvailability() {
     if (isOnline === null || updatingAvailability) {
       return
@@ -214,7 +210,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
           : 'You are now offline and will not receive new deliveries.',
       )
 
-      // Refresh the dashboard after the availability change.
       await loadOrders()
     } catch (err) {
       setError(
@@ -223,15 +218,12 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
           : 'An unexpected error occurred while updating availability.',
       )
 
-      // Reload the persisted value in case the update succeeded
-      // but the client did not receive the expected response.
       await loadOrders()
     } finally {
       setUpdatingAvailability(false)
     }
   }
 
-  // Make one acceptance request with a 10-second timeout.
   async function makeAcceptRequest(
     orderId: string,
     idempotencyKey: string,
@@ -254,7 +246,6 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
     }
   }
 
-  // Accept an order with safe retry and timeout recovery.
   async function handleAcceptOrder(orderId: string) {
     if (
       acceptingOrderId !== null ||
@@ -333,14 +324,12 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
           : 'An unexpected error occurred while accepting the order.',
       )
 
-      // Keep the key after an uncertain network failure.
       await loadOrders()
     } finally {
       setAcceptingOrderId(null)
     }
   }
 
-  // Update delivery progress through the secure PostgreSQL RPC.
   async function handleDeliveryStatusUpdate(
     orderId: string,
     newStatus: 'picked_up' | 'delivered',
@@ -399,176 +388,188 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
     return status.replaceAll('_', ' ')
   }
 
-  // Reusable order card for active and available orders.
   function renderOrderCard(order: RiderOrder, isActive: boolean) {
     const isUpdating = updatingDeliveryOrderId === order.id
 
     return (
-      <article className="order-card" key={order.id}>
-        <div>
-          <h3>{order.restaurants?.name ?? 'Restaurant'}</h3>
+      <article
+        className={`rider-order-card ${isActive ? 'rider-active-order' : 'rider-available-order'}`}
+        key={order.id}
+      >
+        <div className="rider-order-main">
+          <div className="rider-order-card-heading">
+            <div>
+              <span className="rider-order-eyebrow">
+                {isActive ? 'YOUR DELIVERY' : 'NEW DELIVERY'}
+              </span>
+              <h3>{order.restaurants?.name ?? 'Restaurant'}</h3>
+              <p className="rider-order-id">
+                Order #{order.id.slice(0, 8)}
+              </p>
+            </div>
 
-          <p>Order ID: {order.id.slice(0, 8)}</p>
+            <span
+              className={`rider-status-badge rider-status-${order.status.replaceAll('_', '-')}`}
+            >
+              {formatStatus(order.status)}
+            </span>
+          </div>
 
-          <div className="order-items">
+          <div className="rider-order-items">
+            <span className="rider-detail-label">ORDER ITEMS</span>
             {order.order_items.map((item) => (
               <p key={item.id}>
-                {item.quantity} × {item.item_name}
+                <strong>{item.quantity} ×</strong> {item.item_name}
               </p>
             ))}
           </div>
 
-          <div className="order-bottom">
-            <strong>₹{(order.total_cents / 100).toFixed(2)}</strong>
+          <div className="rider-order-meta">
+            <div>
+              <span className="rider-detail-label">ORDER TOTAL</span>
+              <strong className="rider-order-total">
+                ₹{(order.total_cents / 100).toFixed(2)}
+              </strong>
+            </div>
 
-            <span>{new Date(order.created_at).toLocaleString()}</span>
+            <div>
+              <span className="rider-detail-label">PLACED ON</span>
+              <span className="rider-order-date">
+                {new Date(order.created_at).toLocaleString()}
+              </span>
+            </div>
           </div>
-
-          <p className="rider-order-status">
-            Status: {formatStatus(order.status)}
-          </p>
         </div>
 
-        {isActive ? (
-          <div className="delivery-actions">
-            {order.status === 'assigned' && (
-              <button
-                type="button"
-                className="primary-button"
-                onClick={() =>
-                  void handleDeliveryStatusUpdate(order.id, 'picked_up')
-                }
-                disabled={
-                  isUpdating ||
-                  updatingDeliveryOrderId !== null ||
-                  acceptingOrderId !== null
-                }
-              >
-                {isUpdating ? 'Updating...' : 'Mark Picked Up'}
-              </button>
-            )}
+        <div className="rider-order-actions">
+          {isActive ? (
+            <>
+              {order.status === 'assigned' && (
+                <button
+                  type="button"
+                  className="rider-primary-button"
+                  onClick={() =>
+                    void handleDeliveryStatusUpdate(order.id, 'picked_up')
+                  }
+                  disabled={
+                    isUpdating ||
+                    updatingDeliveryOrderId !== null ||
+                    acceptingOrderId !== null
+                  }
+                >
+                  {isUpdating ? 'Updating...' : 'Mark Picked Up'}
+                </button>
+              )}
 
-            {order.status === 'picked_up' && (
-              <button
-                type="button"
-                className="primary-button"
-                onClick={() =>
-                  void handleDeliveryStatusUpdate(order.id, 'delivered')
-                }
-                disabled={
-                  isUpdating ||
-                  updatingDeliveryOrderId !== null ||
-                  acceptingOrderId !== null
-                }
-              >
-                {isUpdating ? 'Updating...' : 'Mark Delivered'}
-              </button>
-            )}
+              {order.status === 'picked_up' && (
+                <button
+                  type="button"
+                  className="rider-primary-button rider-delivered-button"
+                  onClick={() =>
+                    void handleDeliveryStatusUpdate(order.id, 'delivered')
+                  }
+                  disabled={
+                    isUpdating ||
+                    updatingDeliveryOrderId !== null ||
+                    acceptingOrderId !== null
+                  }
+                >
+                  {isUpdating ? 'Updating...' : 'Mark Delivered'}
+                </button>
+              )}
 
-            <span className="waiting-message">
-              {order.status === 'assigned'
-                ? 'Assigned to you'
-                : 'Delivery in progress'}
-            </span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => void handleAcceptOrder(order.id)}
-            disabled={
-              acceptingOrderId !== null ||
-              updatingDeliveryOrderId !== null ||
-              updatingAvailability ||
-              isOnline !== true
-            }
-          >
-            {acceptingOrderId === order.id
-              ? 'Accepting...'
-              : 'Accept Order'}
-          </button>
-        )}
+              <span className="rider-waiting-message">
+                {order.status === 'assigned'
+                  ? 'Assigned to you'
+                  : 'Delivery in progress'}
+              </span>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="rider-primary-button"
+              onClick={() => void handleAcceptOrder(order.id)}
+              disabled={
+                acceptingOrderId !== null ||
+                updatingDeliveryOrderId !== null ||
+                updatingAvailability ||
+                isOnline !== true
+              }
+            >
+              {acceptingOrderId === order.id
+                ? 'Accepting...'
+                : 'Accept Order'}
+            </button>
+          )}
+        </div>
       </article>
     )
   }
 
   return (
-    <div className="app-container">
-      <header className="app-header">
+    <div className="app-container rider-dashboard">
+      <header className="app-header rider-app-header">
         <div className="brand">
           <div className="brand-icon">Y</div>
-
           <div>
-            <h1>Yumingo Rider</h1>
-            <p>Delivery Partner Dashboard</p>
+            <h1>Yumingo</h1>
+            <p>Delivery Partner</p>
           </div>
         </div>
 
-        <button type="button" onClick={onLogout}>
-          Sign Out
-        </button>
+        <div className="rider-header-right">
+          <div className="rider-header-info">
+            <strong>Rider Workspace</strong>
+            <span>Delivery Management</span>
+          </div>
+
+          <button
+            type="button"
+            className="rider-logout-button"
+            onClick={() => void onLogout()}
+          >
+            Sign Out
+          </button>
+        </div>
       </header>
 
-      <main className="dashboard-content">
-        <section className="dashboard-heading">
-          <div>
+      <main className="dashboard-content rider-main">
+        <section className="rider-page-heading">
+          <div className="rider-heading-copy">
+            <span className="rider-eyebrow">DELIVERY PARTNER</span>
             <h2>Rider Dashboard</h2>
-            <p>Manage available deliveries and your active orders.</p>
+            <p>
+              Manage your availability, accept deliveries, and track your
+              active orders.
+            </p>
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                flexWrap: 'wrap',
-                marginTop: '12px',
-              }}
-            >
+            <div className="rider-availability">
               <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '7px',
-                  padding: '7px 12px',
-                  borderRadius: '20px',
-                  background:
-                    isOnline === true ? '#e6f6ef' : '#f1f2f3',
-                  color: isOnline === true ? '#08765b' : '#687872',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                }}
+                className={`rider-online-badge ${
+                  isOnline === true
+                    ? 'rider-online'
+                    : isOnline === false
+                      ? 'rider-offline'
+                      : 'rider-checking'
+                }`}
               >
-                <span
-                  style={{
-                    width: '8px',
-                    height: '8px',
-                    borderRadius: '50%',
-                    background:
-                      isOnline === true ? '#08765b' : '#89939a',
-                  }}
-                />
+                <span className="rider-online-dot" />
                 {isOnline === null
                   ? 'Checking availability...'
                   : isOnline
-                    ? 'Online'
-                    : 'Offline'}
+                    ? 'You are Online'
+                    : 'You are Offline'}
               </span>
 
               <button
                 type="button"
+                className={`rider-availability-button ${
+                  isOnline === true ? 'rider-go-offline' : 'rider-go-online'
+                }`}
                 onClick={() => void handleToggleAvailability()}
-                disabled={isOnline === null || updatingAvailability || loading}
-                style={{
-                  background: isOnline === true ? '#64748b' : '#08765b',
-                  opacity:
-                    isOnline === null || updatingAvailability || loading
-                      ? 0.6
-                      : 1,
-                  cursor:
-                    isOnline === null || updatingAvailability || loading
-                      ? 'not-allowed'
-                      : 'pointer',
-                }}
+                disabled={
+                  isOnline === null || updatingAvailability || loading
+                }
               >
                 {updatingAvailability
                   ? 'Updating...'
@@ -581,35 +582,92 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
 
           <button
             type="button"
+            className="rider-refresh-button"
             onClick={() => void loadOrders()}
             disabled={loading || updatingAvailability}
           >
-            Refresh
+            <span className="rider-refresh-icon">↻</span>
+            Refresh Deliveries
           </button>
         </section>
 
-        {message && <p role="status">{message}</p>}
-        {error && <p role="alert">{error}</p>}
+        {message && (
+          <div className="rider-alert rider-alert-success" role="status">
+            <span>✓</span>
+            {message}
+          </div>
+        )}
+
+        {error && (
+          <div className="rider-alert rider-alert-error" role="alert">
+            <span>!</span>
+            {error}
+          </div>
+        )}
 
         {loading ? (
-          <p>Loading your deliveries...</p>
+          <div className="rider-loading-state">
+            <span className="rider-loading-spinner" />
+            <p>Loading your deliveries...</p>
+          </div>
         ) : (
           <>
-            <section className="orders-section">
-              <div className="section-heading">
-                <h2>My Active Delivery</h2>
-                <span className="section-count">
-                  {activeOrders.length}
+            <section className="rider-overview">
+              <div className="rider-section-heading">
+                <div>
+                  <h2>Delivery Overview</h2>
+                  <p>A quick look at your current delivery activity.</p>
+                </div>
+
+                <span className="rider-live-indicator">
+                  <span />
+                  Live overview
+                </span>
+              </div>
+
+              <div className="rider-summary-grid">
+                <article className="rider-summary-card rider-active-summary">
+                  <span className="rider-summary-label">
+                    Active Deliveries
+                  </span>
+                  <strong>{activeOrders.length}</strong>
+                  <p>Orders currently assigned to you</p>
+                </article>
+
+                <article className="rider-summary-card rider-available-summary">
+                  <span className="rider-summary-label">
+                    Available Orders
+                  </span>
+                  <strong>{availableOrders.length}</strong>
+                  <p>Orders waiting for a rider</p>
+                </article>
+              </div>
+            </section>
+
+            <section className="rider-orders-section">
+              <div className="rider-orders-heading">
+                <div>
+                  <span className="rider-eyebrow">YOUR WORK</span>
+                  <h2>My Active Deliveries</h2>
+                  <p>Orders you have accepted and are currently delivering.</p>
+                </div>
+
+                <span className="rider-order-count">
+                  {activeOrders.length} Orders
                 </span>
               </div>
 
               {activeOrders.length === 0 ? (
-                <div className="empty-state">
+                <div className="rider-empty-state">
+                  <div className="rider-empty-icon">↗</div>
                   <h3>No active deliveries</h3>
-                  <p>Orders you accept will appear here.</p>
+                  <p>
+                    Orders you accept will appear here. Check available
+                    deliveries below to get started.
+                  </p>
                 </div>
               ) : (
-                <div className="orders-list">
+                <div className="rider-orders-list">
                   {activeOrders.map((order) =>
                     renderOrderCard(order, true),
                   )}
@@ -617,21 +675,31 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
               )}
             </section>
 
-            <section className="orders-section">
-              <div className="section-heading">
-                <h2>Available Deliveries</h2>
-                <span className="section-count">
-                  {availableOrders.length}
+            <section className="rider-orders-section rider-available-section">
+              <div className="rider-orders-heading">
+                <div>
+                  <span className="rider-eyebrow">PICK YOUR NEXT ORDER</span>
+                  <h2>Available Deliveries</h2>
+                  <p>
+                    Accept a delivery to start your next pickup and drop-off.
+                  </p>
+                </div>
+
+                <span className="rider-order-count">
+                  {availableOrders.length} Orders
                 </span>
               </div>
 
               {availableOrders.length === 0 ? (
-                <div className="empty-state">
+                <div className="rider-empty-state">
+                  <div className="rider-empty-icon">⌕</div>
                   <h3>No available orders</h3>
-                  <p>Check again shortly for new pickup requests.</p>
+                  <p>
+                    New pickup requests will appear here. Check again shortly.
+                  </p>
                 </div>
               ) : (
-                <div className="orders-list">
+                <div className="rider-orders-list">
                   {availableOrders.map((order) =>
                     renderOrderCard(order, false),
                   )}
@@ -642,7 +710,7 @@ function RiderDashboard({ onLogout }: RiderDashboardProps) {
         )}
       </main>
 
-      <footer className="app-footer">
+      <footer className="app-footer rider-footer">
         Yumingo Rider Application
       </footer>
     </div>

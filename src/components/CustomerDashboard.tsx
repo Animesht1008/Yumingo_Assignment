@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 
@@ -401,7 +402,7 @@ function CustomerDashboard({
     }))
   }
 
-  // Change quantity or remove an item from the cart.
+  // Change quantity or remove an item.
   function updateQuantity(menuItemId: string, change: number) {
     setCart((current) => {
       const existing = current[menuItemId]
@@ -423,7 +424,6 @@ function CustomerDashboard({
       return updated
     })
   }
-
   // Place an order with persistent checkout idempotency.
   async function handlePlaceOrder() {
     if (!selectedRestaurantId || cartItems.length === 0) return
@@ -432,6 +432,7 @@ function CustomerDashboard({
     setError('')
     setSuccess('')
 
+    // Sort items to generate a stable identity for the same cart.
     const items = cartItems
       .map(({ menuItem, quantity }) => ({
         menu_item_id: menuItem.id,
@@ -439,12 +440,15 @@ function CustomerDashboard({
       }))
       .sort((a, b) => a.menu_item_id.localeCompare(b.menu_item_id))
 
+    // This storage key identifies this exact checkout.
+    // It allows the same idempotency key to survive a page refresh.
     const checkoutSignature = JSON.stringify({
       restaurantId: selectedRestaurantId,
       items,
     })
 
-    const storageKey = `yumingo:checkout:${customerId}:${checkoutSignature}`
+    const storageKey =
+      `yumingo:checkout:${customerId}:${checkoutSignature}`
 
     try {
       let idempotencyKey = sessionStorage.getItem(storageKey)
@@ -454,11 +458,14 @@ function CustomerDashboard({
         sessionStorage.setItem(storageKey, idempotencyKey)
       }
 
-      const { data, error: orderError } = await supabase.rpc('place_order', {
-        p_restaurant_id: selectedRestaurantId,
-        p_items: items,
-        p_idempotency_key: idempotencyKey,
-      })
+      const { data, error: orderError } = await supabase.rpc(
+        'place_order',
+        {
+          p_restaurant_id: selectedRestaurantId,
+          p_items: items,
+          p_idempotency_key: idempotencyKey,
+        },
+      )
 
       if (orderError) throw orderError
 
@@ -466,7 +473,9 @@ function CustomerDashboard({
         throw new Error('The order was not created. Please try again.')
       }
 
+      // Remove the key only after the server confirms success.
       sessionStorage.removeItem(storageKey)
+
       setCart({})
       setSuccess(
         `Your order has been placed successfully! Order ID: ${data}`,
@@ -474,6 +483,8 @@ function CustomerDashboard({
 
       await loadOrders()
     } catch (err) {
+      // Keep the key after an uncertain failure.
+      // Retrying the same cart will reuse the same key.
       setError(
         err instanceof Error
           ? `Unable to place order: ${err.message}`
@@ -485,17 +496,13 @@ function CustomerDashboard({
   }
 
   // Submit a restaurant-owner or rider application.
-  async function handleApplicationSubmit(
-    event: FormEvent<HTMLFormElement>,
-  ) {
+  async function handleApplicationSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+
     setApplicationError('')
     setApplicationSuccess('')
 
-    if (
-      application?.status === 'pending' ||
-      application?.status === 'approved'
-    ) {
+    if (application?.status === 'pending' || application?.status === 'approved') {
       setApplicationError(
         'You already have an active or approved application.',
       )
@@ -504,9 +511,7 @@ function CustomerDashboard({
 
     if (applicationType === 'restaurant') {
       if (!restaurantName.trim() || !restaurantAddress.trim()) {
-        setApplicationError(
-          'Please enter the restaurant name and address.',
-        )
+        setApplicationError('Please enter the restaurant name and address.')
         return
       }
     } else if (!vehicleType.trim()) {
@@ -521,13 +526,9 @@ function CustomerDashboard({
         user_id: customerId,
         application_type: applicationType,
         restaurant_name:
-          applicationType === 'restaurant'
-            ? restaurantName.trim()
-            : null,
+          applicationType === 'restaurant' ? restaurantName.trim() : null,
         restaurant_address:
-          applicationType === 'restaurant'
-            ? restaurantAddress.trim()
-            : null,
+          applicationType === 'restaurant' ? restaurantAddress.trim() : null,
         vehicle_type:
           applicationType === 'rider' ? vehicleType.trim() : null,
       }
@@ -561,7 +562,6 @@ function CustomerDashboard({
       setApplicationSuccess(
         'Your application has been submitted successfully. You can track its status below.',
       )
-
       setRestaurantName('')
       setRestaurantAddress('')
       setVehicleType('')
@@ -594,21 +594,17 @@ function CustomerDashboard({
     application?.status !== 'approved'
 
   return (
-    <div style={styles.page}>
-      <header style={styles.header}>
-        <div>
-          <h2 style={{ margin: 0, color: '#08765b' }}>Yumingo</h2>
-          <span style={styles.muted}>Customer Application</span>
+    <div className="customer-dashboard" style={styles.page}>
+      <header className="customer-header" style={styles.header}>
+        <div className="customer-brand">
+          <span className="customer-brand-mark">Y</span>
+          <div>
+            <h2>Yumingo</h2>
+            <span>FOOD, MADE BETTER.</span>
+          </div>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-          }}
-        >
+        <div className="customer-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
             type="button"
             style={styles.button}
@@ -633,12 +629,21 @@ function CustomerDashboard({
         </div>
       </header>
 
-      <main style={styles.content}>
-        <section style={styles.heading}>
-          <h1>Discover restaurants</h1>
-          <p style={styles.muted}>
-            Browse menus, place orders, and track your deliveries.
-          </p>
+      <main className="customer-main" style={styles.content}>
+        <section className="customer-hero" style={styles.heading}>
+          <div className="customer-hero-copy">
+            <span className="customer-eyebrow">YOUR NEXT FAVOURITE MEAL</span>
+            <h1>Discover restaurants</h1>
+            <p style={styles.muted}>
+              Browse menus, place orders, and track your deliveries.
+            </p>
+          </div>
+          <div className="customer-hero-art" aria-hidden="true">
+            <span className="hero-art-circle hero-art-circle-one" />
+            <span className="hero-art-circle hero-art-circle-two" />
+            <span className="hero-art-emoji">🍽️</span>
+            <span className="hero-art-caption">Good food. Good mood.</span>
+          </div>
         </section>
 
         {error && (
@@ -653,13 +658,11 @@ function CustomerDashboard({
           </div>
         )}
 
-        {/* Join Yumingo application modal */}
         {showApplicationModal && (
           <div
+            className="customer-modal-overlay"
             onClick={() => {
-              if (!submittingApplication) {
-                setShowApplicationModal(false)
-              }
+              if (!submittingApplication) setShowApplicationModal(false)
             }}
             style={{
               position: 'fixed',
@@ -674,6 +677,7 @@ function CustomerDashboard({
             }}
           >
             <section
+              className="customer-modal"
               role="dialog"
               aria-modal="true"
               aria-labelledby="join-yumingo-title"
@@ -689,19 +693,16 @@ function CustomerDashboard({
                 boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '16px',
-                  marginBottom: '18px',
-                }}
-              >
+              <div className="customer-modal-heading" style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '16px',
+                marginBottom: '18px',
+              }}>
                 <h2 id="join-yumingo-title" style={{ margin: 0 }}>
                   Join Yumingo
                 </h2>
-
                 <button
                   type="button"
                   aria-label="Close Join Yumingo application"
@@ -723,254 +724,223 @@ function CustomerDashboard({
                 </button>
               </div>
 
-              <p style={styles.muted}>
-                Become a restaurant partner or join our delivery team.
-                Applications are reviewed by the Yumingo administration team.
-              </p>
+          <h3 style={{ marginTop: 0 }}>Become a Yumingo partner</h3>
+          <p style={styles.muted}>
+            Apply to register your restaurant or become a delivery rider.
+            Applications are reviewed by the Yumingo administration team.
+          </p>
 
-              {applicationError && (
-                <div style={styles.error} role="alert">
-                  {applicationError}
-                </div>
-              )}
+          {applicationError && (
+            <div style={styles.error} role="alert">
+              {applicationError}
+            </div>
+          )}
 
-              {applicationSuccess && (
-                <div style={styles.success} role="status">
-                  {applicationSuccess}
-                </div>
-              )}
+          {applicationSuccess && (
+            <div style={styles.success} role="status">
+              {applicationSuccess}
+            </div>
+          )}
 
-              {loadingApplication ? (
-                <div style={styles.card}>
-                  <p style={styles.muted}>
-                    Loading your application status...
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {application && (
-                    <div
+          {loadingApplication ? (
+            <div style={styles.card}>
+              <p style={styles.muted}>Loading your application status...</p>
+            </div>
+          ) : (
+            <>
+              {application && (
+                <div style={{ ...styles.card, marginBottom: '16px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '12px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <strong>
+                      {application.application_type === 'restaurant'
+                        ? 'Restaurant Owner Application'
+                        : 'Delivery Rider Application'}
+                    </strong>
+
+                    <span
                       style={{
-                        ...styles.card,
-                        marginBottom: '18px',
+                        ...styles.status,
+                        ...getStatusStyle(application.status),
                       }}
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '12px',
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <strong>
-                          {application.application_type === 'restaurant'
-                            ? 'Restaurant Owner Application'
-                            : 'Delivery Rider Application'}
-                        </strong>
+                      {application.status}
+                    </span>
+                  </div>
 
-                        <span
-                          style={{
-                            ...styles.status,
-                            ...getStatusStyle(application.status),
-                          }}
-                        >
-                          {application.status}
-                        </span>
+                  <p style={styles.muted}>
+                    Submitted: {formatDate(application.created_at)}
+                  </p>
+
+                  {application.reviewed_at && (
+                    <p style={styles.muted}>
+                      Reviewed: {formatDate(application.reviewed_at)}
+                    </p>
+                  )}
+
+                  {application.status === 'pending' && (
+                    <p style={styles.muted}>
+                      Your application is awaiting review. You can continue
+                      using your customer account while it is being reviewed.
+                    </p>
+                  )}
+
+                  {application.status === 'approved' && (
+                    <p style={styles.muted}>
+                      Your application has been approved. Sign out and sign
+                      back in if your account dashboard has not updated yet.
+                    </p>
+                  )}
+
+                  {application.status === 'rejected' && (
+                    <p style={styles.muted}>
+                      Your previous application was rejected. You may submit
+                      a new application below.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {canSubmitApplication ? (
+                <form
+                  style={styles.card}
+                  onSubmit={(event) => void handleApplicationSubmit(event)}
+                >
+                  <h3 style={{ marginTop: 0 }}>New application</h3>
+
+                  <div style={styles.field}>
+                    <label htmlFor="application-type">
+                      I want to join as
+                    </label>
+                    <select
+                      id="application-type"
+                      value={applicationType}
+                      onChange={(event) =>
+                        setApplicationType(
+                          event.target.value as ApplicationType,
+                        )
+                      }
+                      style={styles.input}
+                      disabled={submittingApplication}
+                    >
+                      <option value="restaurant">Restaurant Owner</option>
+                      <option value="rider">Delivery Rider</option>
+                    </select>
+                  </div>
+
+                  {applicationType === 'restaurant' ? (
+                    <>
+                      <div style={styles.field}>
+                        <label htmlFor="restaurant-name">
+                          Restaurant name
+                        </label>
+                        <input
+                          id="restaurant-name"
+                          type="text"
+                          value={restaurantName}
+                          onChange={(event) =>
+                            setRestaurantName(event.target.value)
+                          }
+                          placeholder="Enter your restaurant name"
+                          style={styles.input}
+                          maxLength={150}
+                          required
+                          disabled={submittingApplication}
+                        />
                       </div>
 
-                      <p style={styles.muted}>
-                        Submitted: {formatDate(application.created_at)}
-                      </p>
-
-                      {application.reviewed_at && (
-                        <p style={styles.muted}>
-                          Reviewed: {formatDate(application.reviewed_at)}
-                        </p>
-                      )}
-
-                      {application.status === 'pending' && (
-                        <p style={styles.muted}>
-                          Your application is awaiting review. You can
-                          continue using your customer account while it is
-                          being reviewed.
-                        </p>
-                      )}
-
-                      {application.status === 'approved' && (
-                        <p style={styles.muted}>
-                          Your application has been approved. Sign out and
-                          sign back in if your account dashboard has not
-                          updated yet.
-                        </p>
-                      )}
-
-                      {application.status === 'rejected' && (
-                        <p style={styles.muted}>
-                          Your previous application was rejected. You may
-                          submit a new application below.
-                        </p>
-                      )}
+                      <div style={styles.field}>
+                        <label htmlFor="restaurant-address">
+                          Restaurant address
+                        </label>
+                        <textarea
+                          id="restaurant-address"
+                          value={restaurantAddress}
+                          onChange={(event) =>
+                            setRestaurantAddress(event.target.value)
+                          }
+                          placeholder="Enter the complete restaurant address"
+                          style={{
+                            ...styles.input,
+                            minHeight: '90px',
+                            resize: 'vertical',
+                          }}
+                          maxLength={500}
+                          required
+                          disabled={submittingApplication}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div style={styles.field}>
+                      <label htmlFor="vehicle-type">Vehicle type</label>
+                      <select
+                        id="vehicle-type"
+                        value={vehicleType}
+                        onChange={(event) => setVehicleType(event.target.value)}
+                        style={styles.input}
+                        required
+                        disabled={submittingApplication}
+                      >
+                        <option value="">Select your vehicle</option>
+                        <option value="Bicycle">Bicycle</option>
+                        <option value="Motorcycle">Motorcycle</option>
+                        <option value="Scooter">Scooter</option>
+                        <option value="Electric Vehicle">Electric Vehicle</option>
+                        <option value="Other">Other</option>
+                      </select>
                     </div>
                   )}
 
-                  {canSubmitApplication ? (
-                    <form
-                      style={styles.card}
-                      onSubmit={(event) =>
-                        void handleApplicationSubmit(event)
-                      }
-                    >
-                      <h3 style={{ marginTop: 0 }}>
-                        New application
-                      </h3>
+                  <p style={styles.muted}>
+                    Your application will be reviewed by an administrator.
+                    Your account permissions will only change after approval.
+                  </p>
 
-                      <div style={styles.field}>
-                        <label htmlFor="application-type">
-                          I want to join as
-                        </label>
-
-                        <select
-                          id="application-type"
-                          value={applicationType}
-                          onChange={(event) =>
-                            setApplicationType(
-                              event.target.value as ApplicationType,
-                            )
-                          }
-                          style={styles.input}
-                          disabled={submittingApplication}
-                        >
-                          <option value="restaurant">
-                            Restaurant Owner
-                          </option>
-                          <option value="rider">Delivery Rider</option>
-                        </select>
-                      </div>
-
-                      {applicationType === 'restaurant' ? (
-                        <>
-                          <div style={styles.field}>
-                            <label htmlFor="restaurant-name">
-                              Restaurant name
-                            </label>
-
-                            <input
-                              id="restaurant-name"
-                              type="text"
-                              value={restaurantName}
-                              onChange={(event) =>
-                                setRestaurantName(event.target.value)
-                              }
-                              placeholder="Enter your restaurant name"
-                              style={styles.input}
-                              maxLength={150}
-                              required
-                              disabled={submittingApplication}
-                            />
-                          </div>
-
-                          <div style={styles.field}>
-                            <label htmlFor="restaurant-address">
-                              Restaurant address
-                            </label>
-
-                            <textarea
-                              id="restaurant-address"
-                              value={restaurantAddress}
-                              onChange={(event) =>
-                                setRestaurantAddress(event.target.value)
-                              }
-                              placeholder="Enter the complete restaurant address"
-                              style={{
-                                ...styles.input,
-                                minHeight: '90px',
-                                resize: 'vertical',
-                              }}
-                              maxLength={500}
-                              required
-                              disabled={submittingApplication}
-                            />
-                          </div>
-                        </>
-                      ) : (
-                        <div style={styles.field}>
-                          <label htmlFor="vehicle-type">
-                            Vehicle type
-                          </label>
-
-                          <select
-                            id="vehicle-type"
-                            value={vehicleType}
-                            onChange={(event) =>
-                              setVehicleType(event.target.value)
-                            }
-                            style={styles.input}
-                            required
-                            disabled={submittingApplication}
-                          >
-                            <option value="">
-                              Select your vehicle
-                            </option>
-                            <option value="Bicycle">Bicycle</option>
-                            <option value="Motorcycle">Motorcycle</option>
-                            <option value="Scooter">Scooter</option>
-                            <option value="Electric Vehicle">
-                              Electric Vehicle
-                            </option>
-                            <option value="Other">Other</option>
-                          </select>
-                        </div>
-                      )}
-
-                      <p style={styles.muted}>
-                        Your application will be reviewed by an
-                        administrator. Your account permissions will only
-                        change after approval.
-                      </p>
-
-                      <button
-                        type="submit"
-                        style={{
-                          ...styles.button,
-                          opacity: submittingApplication ? 0.6 : 1,
-                        }}
-                        disabled={submittingApplication}
-                      >
-                        {submittingApplication
-                          ? 'Submitting application...'
-                          : 'Submit application'}
-                      </button>
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      style={styles.secondaryButton}
-                      onClick={() => void loadApplication()}
-                      disabled={loadingApplication}
-                    >
-                      Refresh application status
-                    </button>
-                  )}
-                </>
+                  <button
+                    type="submit"
+                    style={{
+                      ...styles.button,
+                      opacity: submittingApplication ? 0.6 : 1,
+                    }}
+                    disabled={submittingApplication}
+                  >
+                    {submittingApplication
+                      ? 'Submitting application...'
+                      : 'Submit application'}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  style={styles.secondaryButton}
+                  onClick={() => void loadApplication()}
+                  disabled={loadingApplication}
+                >
+                  Refresh application status
+                </button>
               )}
+            </>
+          )}
             </section>
           </div>
         )}
 
-        {/* Restaurants */}
-        <section style={styles.section}>
+        <section className="customer-section customer-restaurants" style={styles.section}>
           <h2>Restaurants</h2>
 
           {loadingRestaurants ? (
             <p>Loading restaurants...</p>
           ) : restaurants.length === 0 ? (
             <div style={styles.card}>
-              <p>
-                No restaurants are available yet. Please check back later.
-              </p>
-
+              <p>No restaurants are available yet. Please check back later.</p>
               <button
                 type="button"
                 style={styles.secondaryButton}
@@ -987,6 +957,7 @@ function CustomerDashboard({
 
                 return (
                   <article
+                    className="customer-card"
                     key={restaurant.id}
                     style={{
                       ...styles.card,
@@ -1021,9 +992,8 @@ function CustomerDashboard({
           )}
         </section>
 
-        {/* Selected restaurant menu */}
         {selectedRestaurant && (
-          <section style={styles.section}>
+          <section className="customer-section customer-menu" style={styles.section}>
             <h2>Menu — {selectedRestaurant.name}</h2>
 
             {loadingMenu ? (
@@ -1035,9 +1005,8 @@ function CustomerDashboard({
             ) : (
               <div style={styles.grid}>
                 {menuItems.map((item) => (
-                  <article key={item.id} style={styles.card}>
+                  <article className="customer-card" key={item.id} style={styles.card}>
                     <h3>{item.name}</h3>
-
                     <p style={{ fontWeight: 700 }}>
                       {formatPrice(item.price_cents)}
                     </p>
@@ -1056,8 +1025,7 @@ function CustomerDashboard({
           </section>
         )}
 
-        {/* Cart */}
-        <section style={styles.section}>
+        <section className="customer-section customer-cart" style={styles.section}>
           <h2>Your Cart ({cartQuantity} items)</h2>
 
           {cartItems.length === 0 ? (
@@ -1082,7 +1050,6 @@ function CustomerDashboard({
                 >
                   <div>
                     <strong>{menuItem.name}</strong>
-
                     <p style={styles.muted}>
                       {formatPrice(menuItem.price_cents)} each
                     </p>
@@ -1098,9 +1065,7 @@ function CustomerDashboard({
                     <button
                       type="button"
                       style={styles.secondaryButton}
-                      onClick={() =>
-                        updateQuantity(menuItem.id, -1)
-                      }
+                      onClick={() => updateQuantity(menuItem.id, -1)}
                       aria-label={`Remove one ${menuItem.name}`}
                     >
                       −
@@ -1111,9 +1076,7 @@ function CustomerDashboard({
                     <button
                       type="button"
                       style={styles.secondaryButton}
-                      onClick={() =>
-                        updateQuantity(menuItem.id, 1)
-                      }
+                      onClick={() => updateQuantity(menuItem.id, 1)}
                       aria-label={`Add one ${menuItem.name}`}
                     >
                       +
@@ -1152,8 +1115,7 @@ function CustomerDashboard({
           )}
         </section>
 
-        {/* Order history */}
-        <section style={styles.section}>
+        <section className="customer-section customer-orders" style={styles.section}>
           <div
             style={{
               display: 'flex',
@@ -1185,7 +1147,7 @@ function CustomerDashboard({
           ) : (
             <div style={{ display: 'grid', gap: '14px' }}>
               {orders.map((order) => (
-                <article key={order.id} style={styles.card}>
+                <article className="customer-card" key={order.id} style={styles.card}>
                   <div
                     style={{
                       display: 'flex',
@@ -1230,7 +1192,6 @@ function CustomerDashboard({
                     }}
                   >
                     <strong>{formatPrice(order.total_cents)}</strong>
-
                     <span style={styles.muted}>
                       {formatDate(order.created_at)}
                     </span>
@@ -1243,6 +1204,7 @@ function CustomerDashboard({
       </main>
 
       <footer
+        className="customer-footer"
         style={{
           textAlign: 'center',
           padding: '20px',
