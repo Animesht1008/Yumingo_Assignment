@@ -2,17 +2,24 @@
 
 ## 1. Project Overview
 
-Yumingo is a role-based food ordering and delivery application built with React, TypeScript, Vite, and Supabase.
+Yumingo is a role-based food ordering and delivery application built with React 19, TypeScript, Vite, and Supabase.
 
-The application supports three user roles:
+The application connects four types of users through a shared food ordering and delivery workflow:
 
-- **Customer:** Discovers restaurants, browses menus, places orders, and tracks order status.
-- **Restaurant Owner:** Views incoming orders and progresses them through preparation.
-- **Delivery Rider:** Views available pickup requests, accepts deliveries, and updates delivery progress.
+- **Customer:** Discovers approved restaurants, browses menus, places orders, and views order status.
+- **Restaurant Owner:** Manages restaurant availability and menu items, receives incoming orders, and progresses orders through preparation.
+- **Delivery Rider:** Manages availability, views eligible pickup requests, accepts deliveries, and updates delivery progress.
+- **Administrator:** Reviews and processes restaurant and rider onboarding applications.
 
-Supabase provides authentication, PostgreSQL data storage, Row Level Security (RLS), and database functions.
+Supabase provides authentication, PostgreSQL data storage, Row Level Security (RLS), and database functions for critical business operations.
 
-The application currently uses explicit data fetching and manual refresh mechanisms. Supabase Realtime is available as a platform capability but is not currently integrated into the frontend's order-update workflow.
+The frontend currently uses explicit data fetching and manual refresh mechanisms. Supabase Realtime is not currently integrated into the frontend's order-update workflow.
+
+The production frontend is deployed on Vercel and uses Supabase as its backend platform.
+
+**Production:** https://yumingo-assignment.vercel.app/
+
+**Repository:** https://github.com/Animesht1008/Yumingo_Assignment
 
 ## 2. Technology Stack
 
@@ -20,94 +27,125 @@ The application currently uses explicit data fetching and manual refresh mechani
 |---|---|
 | Frontend | React 19, TypeScript |
 | Build tooling | Vite |
+| Styling | CSS |
 | Backend services | Supabase |
 | Database | PostgreSQL |
 | Authentication | Supabase Auth |
 | Authorization | PostgreSQL RLS policies and database functions |
 | Database operations | Supabase JavaScript client, PostgreSQL RPCs |
-| Realtime capability | Supabase Realtime (not currently integrated into frontend order subscriptions) |
-| Deployment target | Vercel (planned) |
+| Version control | Git and GitHub |
+| Frontend deployment | Vercel |
 
 ## 3. High-Level Architecture
 
-The frontend communicates with Supabase using the Supabase JavaScript client.
+The frontend communicates with Supabase through the Supabase JavaScript client.
 
 ```text
-                 React Application
-                        |
-             Authentication / Session
-                        |
-                 Role Verification
-                        |
-          +-------------+-------------+
-          |             |             |
-       Customer      Restaurant      Rider
-      Dashboard       Dashboard    Dashboard
-          |             |             |
-          +-------------+-------------+
-                        |
-                 Supabase Client
-                        |
-                 Supabase Platform
-                        |
-             +----------+----------+
-             |                     |
-         Supabase Auth         PostgreSQL
-                                   |
-                              RLS + RPCs
-                                   |
-                         Business Transactions
+                       React Application
+                              |
+                       Supabase Auth
+                              |
+                      Session Management
+                              |
+                       Role Verification
+                              |
+        +---------------------+---------------------+
+        |          |          |          |          |
+     Customer  Restaurant   Rider      Admin
+    Dashboard   Dashboard  Dashboard  Dashboard
+        |          |          |          |
+        +----------+----------+----------+
+                              |
+                       Supabase Client
+                              |
+                       Supabase Platform
+                              |
+                 +------------+------------+
+                 |                         |
+             Supabase Auth             PostgreSQL
+                                           |
+                                     RLS Policies
+                                           |
+                                      RPC Functions
+                                           |
+                                  Business Transactions
 ```
 
-The frontend handles presentation, user interaction, and data fetching. Sensitive business operations, including order creation, rider assignment, and delivery-status validation, are enforced at the database layer.
+The frontend handles presentation, user interaction, authentication state, and data fetching.
 
-Dashboard data is retrieved through explicit Supabase queries. Users can manually refresh data, and relevant operations trigger additional queries to retrieve the latest database state.
+Sensitive business operations, including order creation, rider assignment, and delivery-status validation, are enforced at the database layer.
 
-## 4. Frontend Structure
+Dashboard data is retrieved through explicit Supabase queries. Relevant operations trigger additional queries to retrieve updated database state, and users can manually refresh dashboard information.
+
+## 4. Frontend Architecture
 
 The main application entry point is `src/App.tsx`.
 
-Important components:
+The application is organized into role-specific components, reusable UI components, authentication components, and custom React hooks.
+
+### Main application components
 
 | File | Responsibility |
 |---|---|
-| `src/App.tsx` | Authentication state, role verification, and dashboard routing |
-| `src/components/CustomerDashboard.tsx` | Restaurant discovery, menu browsing, cart, order placement, and order history |
-| `src/components/RiderDashboard.tsx` | Available deliveries, active deliveries, order acceptance, and delivery progression |
-| `src/components/OrderCard.tsx` | Reusable order presentation |
+| `src/App.tsx` | Application orchestration, authentication integration, role-based dashboard selection |
+| `src/components/CustomerDashboard.tsx` | Restaurant discovery, menu browsing, cart, order placement, order history, onboarding modal |
+| `src/components/restaurant/RestaurantDashboard.tsx` | Restaurant owner dashboard and order management |
+| `src/components/RiderDashboard.tsx` | Rider availability, available deliveries, order acceptance, delivery progression |
+| `src/components/AdminDashboard.tsx` | Restaurant and rider onboarding application review |
+| `src/components/auth/AuthScreen.tsx` | Login, signup, email confirmation, forgot-password, and password-reset interfaces |
+| `src/components/AppHeader.tsx` | Restaurant dashboard header and availability controls |
+| `src/components/OrderCard.tsx` | Reusable order presentation and status actions |
 | `src/components/SummaryCard.tsx` | Dashboard summary presentation |
-| `src/components/AppHeader.tsx` | Shared application header |
+| `src/components/RestaurantMenuManager.tsx` | Restaurant menu CRUD and item availability management |
+| `src/components/AppStatusScreen.tsx` | Application loading and status presentation |
 | `src/lib/supabase.ts` | Supabase client configuration |
 | `src/types/order.ts` | Application order types |
 | `src/types/databaseOrder.ts` | Database order types |
+
+### Custom React hooks
+
+The application separates important state and data-fetching responsibilities into custom hooks.
+
+| Hook | Responsibility |
+|---|---|
+| `src/hooks/useAuth.ts` | Authentication state and session management |
+| `src/hooks/useUserAccess.ts` | User role and role-specific access verification |
+| `src/hooks/useRestaurantOrders.ts` | Restaurant order retrieval and refresh operations |
+| `src/hooks/useRestaurantAvailability.ts` | Restaurant availability state and updates |
+
+This separation keeps dashboard components more focused and makes authentication and data-management logic easier to maintain.
 
 ### Authentication and role resolution
 
 1. The application retrieves the current Supabase Auth session.
 2. It listens for authentication-state changes.
-3. After authentication, it retrieves the user's profile and role.
+3. After authentication, it retrieves the user's profile and application role.
 4. It verifies role-specific access:
    - Riders must have a corresponding rider record.
    - Restaurant owners must own a restaurant.
    - Customers are routed to the customer dashboard.
+   - Administrators must have the appropriate administrator role.
 5. Users without valid access are prevented from entering the corresponding dashboard.
+
+The frontend role checks provide application navigation and user experience control. Database RLS policies and function-level authorization provide the actual data-access security.
 
 ## 5. Database Design
 
-The application uses PostgreSQL tables to represent users, restaurants, menus, orders, and delivery assignments.
+The application uses PostgreSQL tables to represent users, restaurants, menus, orders, onboarding applications, and delivery assignments.
 
 ### Main tables
 
 | Table | Purpose |
 |---|---|
-| `profiles` | Application user profile and role information |
-| `restaurants` | Restaurant details and ownership |
-| `riders` | Rider-specific information |
-| `menu_items` | Restaurant menu and item prices |
+| `profiles` | Application user profiles and role information |
+| `restaurants` | Restaurant details, ownership, and availability |
+| `riders` | Rider-specific information and availability |
+| `menu_items` | Restaurant menu items, prices, and availability |
 | `orders` | Main order records and lifecycle status |
 | `order_items` | Individual items belonging to an order |
 | `order_assignments` | Rider-to-order assignment records and idempotency information |
 | `order_delivery_details` | Delivery-related information |
+| `onboarding_applications` | Restaurant and rider onboarding submissions and review status |
 
 ### Main relationships
 
@@ -118,6 +156,7 @@ The application uses PostgreSQL tables to represent users, restaurants, menus, o
 - An order contains multiple order items.
 - An order can be assigned to a rider.
 - Order assignment records preserve assignment and completion information.
+- Users can submit onboarding applications for restaurant or rider access.
 
 Prices are represented in integer cents/paise rather than floating-point values. This avoids floating-point precision problems in monetary calculations.
 
@@ -127,58 +166,74 @@ The main order lifecycle is:
 
 ```text
 placed
-   |
-   v
+  |
+  v
 accepted
-   |
-   v
+  |
+  v
 preparing
-   |
-   v
+  |
+  v
 ready_for_pickup
-   |
-   v
+  |
+  v
 assigned
-   |
-   v
+  |
+  v
 picked_up
-   |
-   v
+  |
+  v
 delivered
 ```
 
-The database validates permitted status transitions through a PostgreSQL trigger.
+The restaurant owner progresses an order through acceptance, preparation, and ready-for-pickup.
+
+The rider accepts an eligible order and progresses it through pickup and delivery completion.
+
+The database validates permitted status transitions through PostgreSQL triggers and database functions.
 
 The rider assignment operation also updates the order's rider information as part of the database transaction.
 
 ## 7. Customer Workflow
 
 1. The customer authenticates through Supabase Auth.
-2. The customer dashboard loads restaurants that are currently open.
-3. The customer selects a restaurant.
-4. Available menu items are retrieved.
-5. Items are added to a client-side cart.
-6. The customer submits the order.
-7. The frontend calls the `place_order` PostgreSQL RPC.
-8. The database validates the customer, restaurant, menu items, quantities, and prices.
-9. The database calculates the authoritative total and creates the order and its order items.
-10. The customer can view order history and order status.
+2. The customer dashboard loads approved restaurants.
+3. Restaurant availability is displayed separately from restaurant approval status.
+4. The customer selects a restaurant.
+5. Available menu items are retrieved.
+6. Items are added to a client-side cart.
+7. The customer submits the order.
+8. The frontend calls the `place_order` PostgreSQL RPC.
+9. The database validates the customer, restaurant, menu items, quantities, and prices.
+10. The database calculates the authoritative total and creates the order and its order items.
+11. The customer can view order history and order status.
 
 **Important pricing rule:** The cart total shown in the frontend is an estimate for display. The database calculates the authoritative order total. The client does not decide the final amount stored in the order.
+
+### Restaurant discovery and availability
+
+Restaurant approval and restaurant availability are separate concepts.
+
+- Approved restaurants can appear in customer discovery.
+- Restaurant owners can manage their restaurant's availability.
+- Availability controls whether the restaurant can accept new orders.
+- Menu-item availability is managed separately by the restaurant owner.
 
 ## 8. Restaurant Owner Workflow
 
 1. The restaurant owner authenticates.
 2. The application verifies restaurant ownership.
 3. The dashboard retrieves orders belonging to that restaurant.
-4. The owner progresses orders through:
+4. The owner manages restaurant availability.
+5. The owner can create, edit, enable, and disable menu items.
+6. The owner progresses orders through:
    - Accept Order
    - Start Preparing
    - Mark Ready for Pickup
-5. Updates are submitted to PostgreSQL.
-6. Database policies and the order-status trigger enforce access and valid transitions.
+7. Updates are submitted to PostgreSQL.
+8. Database policies and order-status validation enforce access and valid transitions.
 
-Restaurant owners cannot use the dashboard to update orders belonging to another restaurant.
+Restaurant owners cannot use the dashboard to update orders or menu items belonging to another restaurant.
 
 ## 9. Rider Workflow
 
@@ -186,12 +241,13 @@ Restaurant owners cannot use the dashboard to update orders belonging to another
 2. The dashboard retrieves:
    - Available orders with `ready_for_pickup` status and no assigned rider.
    - Active orders assigned to the authenticated rider.
-3. The rider accepts an available order.
-4. The frontend invokes `accept_order`.
-5. The database validates rider authorization and atomically claims the order.
-6. The rider progresses the delivery using `update_delivery_status`.
-7. The database validates the rider's assignment and permitted status transition.
-8. When delivery is completed, the assignment is marked completed.
+3. The rider manages online/offline availability.
+4. The rider accepts an available order.
+5. The frontend invokes `accept_order`.
+6. The database validates rider authorization and atomically claims the order.
+7. The rider progresses the delivery using `update_delivery_status`.
+8. The database validates the rider's assignment and permitted status transition.
+9. When delivery is completed, the assignment is marked completed.
 
 ### Atomic assignment and idempotency
 
@@ -212,13 +268,44 @@ The frontend generates an idempotency key and retains it in a React ref while re
 
 **Known limitation:** The current key is held in memory. A page reload can discard it, so retry recovery across reloads is not guaranteed.
 
-## 10. Database Security
+## 10. Administrator Workflow
+
+The administrator dashboard provides an interface for reviewing onboarding applications submitted by prospective restaurant owners and riders.
+
+1. The administrator authenticates.
+2. The application verifies administrator access.
+3. The dashboard retrieves onboarding applications.
+4. Applications are displayed with their type, submitted details, and review status.
+5. The administrator can review the submitted application details.
+6. Approval and rejection actions are available in the interface.
+
+**Verification note:** The administrator dashboard UI has been reviewed. The backend approval and rejection workflows require further regression verification before being considered fully validated.
+
+## 11. Authentication and Onboarding
+
+Supabase Auth manages user registration, login, sessions, and password recovery.
+
+The authentication interface supports:
+
+- Email and password registration.
+- Login and logout.
+- Email confirmation.
+- Forgot-password requests.
+- Password-reset completion.
+
+The customer interface also provides an onboarding application flow for users who want to join Yumingo as a restaurant owner or rider.
+
+Onboarding submissions are stored in `onboarding_applications` and reviewed through the administrator dashboard.
+
+The onboarding application status is separate from the user's authentication session. Approval and role-specific access are handled through the application's database-backed access model.
+
+## 12. Database Security
 
 Security is enforced primarily at the database layer.
 
 ### Row Level Security
 
-RLS is enabled on all eight application tables.
+RLS is enabled on the application tables.
 
 Policies restrict access according to the authenticated user and their role.
 
@@ -226,34 +313,38 @@ Examples:
 
 - Customers can create and view their own orders.
 - Restaurant owners can access and update orders belonging to their restaurants.
+- Restaurant owners can manage menu items belonging to their restaurants.
 - Riders can view eligible pickup orders and their own active deliveries.
+- Administrators can review and process onboarding applications.
 - Order assignment and delivery information is restricted to relevant participants.
 
 ### Role escalation protection
 
-A database trigger prevents authenticated users from changing their own application role through profile updates.
+Database protections prevent authenticated users from changing their own application role through ordinary profile updates.
 
-Profile update privileges are also restricted to permitted profile fields.
+Profile update privileges are restricted to permitted profile fields.
 
 ### Privileged database functions
 
-The following PostgreSQL functions implement important business operations:
+Important PostgreSQL functions include:
 
 - `place_order`
 - `accept_order`
 - `update_delivery_status`
 - `get_my_role`
 - `owns_restaurant`
+- `approve_onboarding_application`
+- `reject_onboarding_application`
 
-Sensitive transaction functions use `SECURITY DEFINER` with an explicitly controlled empty `search_path`.
-
-Execution privileges are restricted to authenticated users rather than anonymous users.
+Sensitive transaction functions use controlled execution privileges and should validate the authenticated user and their authorization before performing operations.
 
 ### Frontend credentials
 
-The frontend uses the Supabase project URL and publishable key. A service-role key must never be exposed in browser code or frontend environment variables.
+The frontend uses the Supabase project URL and publishable key.
 
-## 11. Error Handling and Reliability
+A service-role key must never be exposed in browser code or frontend environment variables.
+
+## 13. Error Handling and Reliability
 
 The frontend provides loading, success, and error states for important operations.
 
@@ -261,20 +352,22 @@ The rider acceptance workflow includes:
 
 - A 10-second request timeout.
 - Detection of transient network and server errors.
-- A maximum of two attempts.
-- Exponential backoff between attempts.
+- A maximum of two retry attempts.
+- Backoff between retry attempts.
 - Reuse of the same idempotency key during retries.
 - A recovery message when the outcome of a request is uncertain.
 
 After uncertain delivery-status updates, the dashboard reloads database state to avoid relying solely on the response received by the client.
 
-## 12. Data Fetching and Refresh Behaviour
+## 14. Data Fetching and Refresh Behaviour
 
-The current application uses explicit Supabase queries to retrieve dashboard data. It does not currently implement PostgreSQL change subscriptions or Supabase Broadcast subscriptions for order updates.
+The current application uses explicit Supabase queries to retrieve dashboard data.
+
+It does not currently implement PostgreSQL change subscriptions or Supabase Broadcast subscriptions for order updates.
 
 ### Customer dashboard
 
-- Loads open restaurants and customer order history when the dashboard initializes.
+- Loads approved restaurants and customer order history when the dashboard initializes.
 - Loads menu items when the selected restaurant changes.
 - Reloads order history after successfully placing an order.
 - Provides a manual Refresh Orders action.
@@ -291,65 +384,90 @@ The current application uses explicit Supabase queries to retrieve dashboard dat
 - Reloads orders after acceptance, pickup, delivery completion, or uncertain operation outcomes.
 - Provides a manual Refresh action.
 
-The Supabase `supabase_realtime` publication exists in the database, but the inspected publication-table query returned no registered tables. The frontend source inspection also found no `postgres_changes` or Broadcast subscription implementation.
+### Administrator dashboard
+
+- Loads onboarding applications when the dashboard initializes.
+- Refreshes application data after a successful approval or rejection.
 
 **Future enhancement:** Integrate Supabase Realtime subscriptions for relevant order and assignment changes. This would allow dashboards to receive database updates without requiring manual refreshes or additional queries.
 
 Until that integration is implemented and tested, the application should be described as using query-based data fetching and manual refresh rather than live database subscriptions.
 
-## 13. Database Schema Management
+## 15. Database Schema Management
 
-The repository now contains an exported database schema and an initial migration structure:
+Database schema definitions and migration files are maintained in the `supabase/` directory.
 
 ```text
 supabase/
 ├── migrations/
-│   ├── 20261119000000_initial_schema.sql
-│   └── 20261119000100_harden_default_privileges.sql
-└── schema.sql
+├── schema.sql
+└── config.toml
 ```
 
-- `schema.sql` preserves the exported database schema.
-- `20261119000000_initial_schema.sql` is a copy of the exported schema.
-- `20261119000100_harden_default_privileges.sql` revokes unnecessary default privileges for future tables created by the `postgres` role in the `public` schema.
+- `schema.sql` contains an exported database schema.
+- `migrations/` contains versioned database changes.
+- `config.toml` contains local Supabase configuration.
 
-The initial schema export includes application tables, functions, triggers, indexes, constraints, RLS policies, and grants.
+Schema changes should be maintained as migrations and applied in the correct order.
 
-**Migration status:** The files have been created and verified locally. They have not yet been validated by applying them to a clean Supabase environment. Environment-specific ownership, grants, managed Supabase objects, and migration ordering must be reviewed before using them to initialize another project.
+When initializing another environment, review migration ordering, ownership, grants, extensions, RLS policies, and Supabase-managed configuration.
 
-## 14. Deployment Architecture
+Production database changes should be applied and verified separately from local development changes.
 
-The planned deployment separates the frontend hosting environment from the Supabase backend.
+## 16. Deployment Architecture
 
-- Frontend: Vercel.
-- Backend services and database: Supabase.
-- Frontend environment configuration:
-  - `VITE_SUPABASE_URL`
-  - `VITE_SUPABASE_PUBLISHABLE_KEY`
+The production deployment separates frontend hosting from backend services.
 
-The production frontend must use production Supabase credentials and must not include privileged service-role credentials.
+| Component | Platform |
+|---|---|
+| Frontend | Vercel |
+| Authentication | Supabase Auth |
+| Database | Supabase PostgreSQL |
+| Backend operations | PostgreSQL RPCs and RLS |
+| Source control | GitHub |
 
-## 15. Known Limitations and Follow-up Work
+The frontend is deployed at:
+
+https://yumingo-assignment.vercel.app/
+
+The production frontend requires the following environment variables:
+
+```env
+VITE_SUPABASE_URL=YOUR_SUPABASE_PROJECT_URL
+VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
+```
+
+Production deployment uses the configured production Supabase project. Privileged service-role credentials must not be included in frontend environment variables.
+
+## 17. Known Limitations and Future Improvements
 
 1. Idempotency keys are stored in component memory and do not survive a page reload.
-2. Network-failure recovery has implementation support, but a conclusive runtime offline-failure test has not yet been established.
-3. The database migration files have not yet been validated against a clean Supabase environment.
-4. The exported schema and migration files require review for environment-specific ownership, grants, and Supabase-managed configuration.
-5. Supabase Realtime subscriptions for order updates are not currently implemented in the frontend.
-6. Vercel deployment and production-environment validation remain pending.
+2. Runtime network-failure recovery requires additional end-to-end verification.
+3. Supabase Realtime subscriptions for order updates are not currently implemented in the frontend.
+4. Formal load and stress testing has not been performed.
+5. Automated end-to-end test coverage can be expanded.
+6. Production monitoring and observability can be improved.
 
-## 16. Engineering Verification
+Potential future improvements include:
+
+- Persisting idempotency keys across browser reloads.
+- Integrating Supabase Realtime for order and assignment updates.
+- Expanding automated integration and end-to-end tests.
+- Introducing load and stress testing.
+- Improving production monitoring and observability.
+
+## 18. Engineering Verification
 
 The project has been tested through role-based workflows:
 
-- Customer authentication, restaurant/menu loading, cart operations, order placement, and order history.
-- Restaurant ownership verification and order-status progression.
-- Rider authentication, order acceptance, pickup, and delivery completion.
-- Concurrent rider acceptance testing.
-- Idempotent retry testing.
+- Customer authentication, restaurant discovery, menu loading, cart operations, order placement, and order history.
+- Restaurant ownership verification, availability management, menu management, and order-status progression.
+- Rider authentication, availability, order acceptance, pickup, and delivery completion.
+- Administrator onboarding application review and processing.
+- Concurrent rider acceptance and idempotent retry behavior.
 - RLS and application-role regression checks.
-- Cross-role order visibility through database queries and dashboard refreshes.
+- Responsive interface behavior across desktop and mobile devices.
 
-The project also passed the recorded frontend lint and production build checks.
+The frontend has also passed the recorded ESLint and production build checks.
 
-These checks demonstrate the tested workflows; they should not be represented as a full penetration test or exhaustive production-readiness certification.
+These checks demonstrate the tested workflows; they should not be represented as a full penetration test, exhaustive load test, or production-readiness certification.

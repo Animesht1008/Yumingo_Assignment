@@ -4,11 +4,19 @@
 
 This document describes the testing and verification performed for the Yumingo food ordering and delivery application.
 
-Testing focused on:
+Testing covers four application roles and five major interface areas:
+
+- Customer application.
+- Restaurant owner dashboard.
+- Rider dashboard.
+- Administrator dashboard.
+- Authentication and account recovery.
+
+Additional testing focuses on:
 
 - Authentication and role-based access.
 - Customer order placement and order history.
-- Restaurant order management.
+- Restaurant menu and order management.
 - Rider order acceptance and delivery progression.
 - Concurrent order assignment.
 - Idempotency and duplicate-request protection.
@@ -16,6 +24,7 @@ Testing focused on:
 - Database function and table privileges.
 - Cross-role order visibility.
 - Database migration reproducibility.
+- Responsive interface behavior.
 - Frontend linting and production builds.
 
 Testing was performed using both a local Supabase environment and the hosted Supabase project. These environments were used for different purposes and are distinguished throughout this document.
@@ -24,15 +33,16 @@ Testing was performed using both a local Supabase environment and the hosted Sup
 
 | Component | Configuration |
 |---|---|
-| Frontend | React, TypeScript, Vite |
+| Frontend | React 19, TypeScript, Vite |
 | Backend | Supabase |
 | Database | PostgreSQL |
 | Authentication | Supabase Auth |
 | Authorization | PostgreSQL RLS |
-| Browser | Microsoft Edge, Chrome |
-| Runtime | Node.js v20.20.0 |
-| Package manager | npm 11.8.0 |
+| Browser | Chrome |
+| Runtime | Node.js |
+| Package manager | npm |
 | Local database | Supabase CLI with Docker |
+| Frontend deployment | Vercel |
 
 ### Test accounts
 
@@ -44,6 +54,7 @@ Separate test identities were used to verify role-specific access:
 | Restaurant Owner | Dedicated restaurant-owner test account |
 | Rider 1 | Dedicated rider test account |
 | Rider 2 | Separate rider test account |
+| Administrator | Authorized administrator account |
 
 The test environment included Green Leaf Restaurant and sample menu items.
 
@@ -57,11 +68,19 @@ The test environment included Green Leaf Restaurant and sample menu items.
 |---|---|---|
 | Customer login | Customer dashboard loads | PASS |
 | Restaurant owner login | Restaurant dashboard loads | PASS |
-| Rider 1 login | Rider dashboard loads | PASS |
-| Rider 2 login | Rider dashboard loads | PASS |
+| Rider login | Rider dashboard loads | PASS |
+| Administrator interface | Administrator dashboard is displayed | UI VERIFIED |
 | Restaurant ownership verification | Owner accesses their own restaurant | PASS |
 | Rider record verification | Rider must have a corresponding rider record | PASS |
 | Sign out | User session is terminated | PASS |
+| Signup confirmation interface | Confirmation-success state is displayed | PASS |
+| Signup form reset | Sensitive form fields are cleared after successful signup | PASS |
+| Password reset request | Password recovery request can be submitted | PASS |
+| Password reset completion | User can set a new password and sign in | PASS |
+
+**Authentication verification:** The password-reset flow was tested from requesting a reset through completing the password change and successfully signing in.
+
+The authentication interface also provides separate login, signup, forgot-password, and reset-password states.
 
 ### 3.2 Customer Application
 
@@ -69,7 +88,8 @@ The test environment included Green Leaf Restaurant and sample menu items.
 
 | Test case | Expected result | Result |
 |---|---|---|
-| Load open restaurants | Available restaurants are displayed | PASS |
+| Load approved restaurants | Approved restaurants are displayed | PASS |
+| Restaurant availability display | Availability is represented separately from approval | PASS |
 | Load restaurant menu | Available menu items and prices are displayed | PASS |
 | Add items to cart | Selected items appear in cart | PASS |
 | Update quantity | Cart quantity and total update | PASS |
@@ -78,6 +98,8 @@ The test environment included Green Leaf Restaurant and sample menu items.
 | Verify order total | Database calculates and stores the correct total | PASS |
 | View order history | Customer sees their own orders | PASS |
 | View order status | Current order status is displayed | PASS |
+| Open onboarding modal | Customer can open the Join Yumingo application modal | PASS |
+| Close onboarding modal | Modal closes correctly | PASS |
 
 **Pricing verification**
 
@@ -98,7 +120,7 @@ A database-side pricing issue was also identified and corrected during testing. 
 
 ### 3.3 Restaurant Owner Application
 
-**Objective:** Verify that restaurant owners can retrieve their own orders and progress them through the preparation lifecycle.
+**Objective:** Verify that restaurant owners can retrieve their own orders, manage restaurant availability and menus, and progress orders through the preparation lifecycle.
 
 | Test case | Expected result | Result |
 |---|---|---|
@@ -109,6 +131,10 @@ A database-side pricing issue was also identified and corrected during testing. 
 | Start preparation | Status changes to `preparing` | PASS |
 | Mark ready for pickup | Status changes to `ready_for_pickup` | PASS |
 | Dashboard summary | Order counts reflect current statuses | PASS |
+| Add menu item | New menu item can be created | FUNCTIONALITY RETAINED |
+| Edit menu item | Existing menu item can be updated | FUNCTIONALITY RETAINED |
+| Enable/disable menu item | Menu availability can be changed | FUNCTIONALITY RETAINED |
+| Restaurant availability control | Owner can manage restaurant availability | FUNCTIONALITY RETAINED |
 
 The following status progression was verified:
 
@@ -120,13 +146,14 @@ Database triggers validate permitted order-status transitions.
 
 ### 3.4 Rider Application
 
-**Objective:** Verify order discovery, assignment, pickup, and delivery completion.
+**Objective:** Verify order discovery, availability, assignment, pickup, and delivery completion.
 
 | Test case | Expected result | Result |
 |---|---|---|
 | Rider authentication | Rider dashboard loads | PASS |
 | Load available deliveries | Eligible unassigned orders are displayed | PASS |
 | Load active deliveries | Orders assigned to the logged-in rider are displayed | PASS |
+| Toggle online/offline | Rider availability is updated | FUNCTIONALITY RETAINED |
 | Accept order | Order is assigned to the rider | PASS |
 | Mark picked up | Status changes to `picked_up` | PASS |
 | Mark delivered | Status changes to `delivered` | PASS |
@@ -158,7 +185,80 @@ Final database state:
 
 This confirms that both the order and corresponding assignment reached their expected terminal states.
 
-## 4. Concurrency Testing
+### 3.5 Administrator Application
+
+**Objective:** Verify the administrator dashboard and onboarding application review interface.
+
+The administrator dashboard provides:
+
+- Application summary information.
+- Restaurant and rider application categories.
+- Application details and submission status.
+- Approval and rejection actions.
+- Loading, success, and error feedback.
+
+| Test case | Expected result | Result |
+|---|---|---|
+| Administrator dashboard rendering | Dashboard loads with application overview | UI VERIFIED |
+| Application list presentation | Application details and status are displayed | UI VERIFIED |
+| Application status presentation | Pending, approved, and rejected states are represented | UI VERIFIED |
+| Approval action | Application is processed through the approval RPC | REQUIRES BACKEND REGRESSION |
+| Rejection action | Application is processed through the rejection RPC | REQUIRES BACKEND REGRESSION |
+| Application refresh | Updated application status is retrieved | REQUIRES BACKEND REGRESSION |
+
+The administrator interface uses the database RPCs:
+
+- `approve_onboarding_application`
+- `reject_onboarding_application`
+
+The actual hosted approval and rejection workflows should be independently exercised before these cases are marked as fully verified.
+
+## 4. Responsive UI Testing
+
+**Objective:** Verify that the redesigned application interfaces remain usable across desktop and mobile screen sizes.
+
+The UI redesign covers five main areas:
+
+1. Customer dashboard.
+2. Restaurant owner dashboard.
+3. Administrator dashboard.
+4. Rider dashboard.
+5. Authentication screens.
+
+### Visual verification
+
+| Interface | Desktop review | Mobile review |
+|---|---|---|
+| Customer dashboard | PASS | PASS |
+| Customer onboarding modal | PASS | PASS |
+| Restaurant owner dashboard | PASS | PASS |
+| Administrator dashboard | PASS | VISUAL REVIEW PENDING |
+| Rider dashboard | PASS | PASS |
+| Authentication login | PASS | PASS |
+| Authentication signup | PASS | PASS |
+| Forgot-password screen | PASS | PASS |
+
+### Responsive UI checks
+
+The following aspects were reviewed:
+
+- Layout adaptation to different screen sizes.
+- Navigation and header presentation.
+- Dashboard cards and content spacing.
+- Restaurant and menu presentation.
+- Cart and order information.
+- Modal positioning and usability.
+- Form layout and input accessibility.
+- Action button visibility and usability.
+- Scrolling behavior on smaller screens.
+
+The redesigned interface uses a consistent visual language, including warm backgrounds, orange accents, white cards, and responsive layouts.
+
+The rider dashboard requires scrolling on some smaller screens to access all content. The content remains accessible through scrolling.
+
+These checks represent visual and manual interaction verification, not automated cross-device browser testing.
+
+## 5. Concurrency Testing
 
 **Objective:** Verify that two riders cannot successfully claim the same available order.
 
@@ -183,7 +283,7 @@ Rider 1 won the tested race. Supabase confirmed that only one active assignment 
 
 The implementation uses transactional order claiming, advisory locking, and database uniqueness constraints to protect assignment integrity.
 
-## 5. Idempotency Testing
+## 6. Idempotency Testing
 
 **Objective:** Verify that retrying an order-acceptance request with the same idempotency key does not create duplicate assignments.
 
@@ -223,13 +323,13 @@ The rider frontend additionally implements:
 
 **Known limitation:** The frontend currently stores retry keys in a React ref. A page reload can discard the key, so retry recovery across reloads is not guaranteed.
 
-## 6. Database Security and RLS Testing
+## 7. Database Security and RLS Testing
 
 **Objective:** Verify that application roles have appropriately restricted access to database records and operations.
 
-### 6.1 RLS verification
+### 7.1 RLS verification
 
-RLS was confirmed enabled on all eight application tables:
+RLS was confirmed enabled on all eight core application tables:
 
 - `profiles`
 - `restaurants`
@@ -240,9 +340,11 @@ RLS was confirmed enabled on all eight application tables:
 - `order_assignments`
 - `order_delivery_details`
 
-### 6.2 Policy verification
+The onboarding application workflow uses its corresponding database access policies and authorization checks.
 
-A local migration validation confirmed that all 20 RLS policies were created successfully.
+### 7.2 Policy verification
+
+A local migration validation confirmed that all 20 RLS policies were created successfully for the eight core application tables.
 
 The following access restrictions were reviewed:
 
@@ -258,7 +360,7 @@ The following access restrictions were reviewed:
 | Assignments | Access is restricted to relevant riders and order participants |
 | Delivery details | Access is restricted to relevant order participants |
 
-### 6.3 Database function permissions
+### 7.3 Database function permissions
 
 The following application functions were reviewed:
 
@@ -277,7 +379,7 @@ PostgreSQL's default `PUBLIC` execution privilege was also revoked to prevent an
 
 The two trigger functions remained installed and operational after function privilege hardening.
 
-### 6.4 Table privilege hardening
+### 7.4 Table privilege hardening
 
 The initial privilege audit identified unnecessarily broad table-level permissions for `anon` and `authenticated`.
 
@@ -292,7 +394,7 @@ A corrective migration was prepared to:
 
 The final local permission verification confirmed:
 
-- `anon` has no table-level privileges on the eight application tables.
+- `anon` has no table-level privileges on the eight core application tables.
 - `authenticated` has only the intended table-level operations.
 - Neither role has unnecessary `REFERENCES`, `TRIGGER`, `TRUNCATE`, or `MAINTAIN` privileges.
 - Authenticated users cannot update `profiles.role`.
@@ -301,7 +403,7 @@ The final local permission verification confirmed:
 
 The sequence permission audit returned no rows for `anon` and `authenticated` in the public schema. No public-schema sequences requiring direct grants were present.
 
-### 6.5 Role regression checks
+### 7.5 Role regression checks
 
 After the local permission-hardening migration was validated, the hosted application was regression-tested.
 
@@ -317,7 +419,7 @@ Verified operations included:
 
 This is a focused RLS and authorization review, not a complete penetration test.
 
-## 7. Cross-Role Order Visibility and Refresh Testing
+## 8. Cross-Role Order Visibility and Refresh Testing
 
 **Objective:** Verify that order information and status changes can be retrieved by the relevant application roles as the order progresses through its lifecycle.
 
@@ -354,7 +456,7 @@ Therefore, the observed cross-role workflow is a functional order-visibility tes
 
 Supabase Realtime integration remains a potential future enhancement.
 
-## 8. Error Handling and Network Resilience
+## 9. Error Handling and Network Resilience
 
 The rider acceptance workflow includes timeout handling, transient-error detection, retries, and idempotency-key reuse.
 
@@ -362,17 +464,17 @@ However, a conclusive runtime test involving a real network interruption during 
 
 | Test case | Result |
 |---|---|
-| Timeout handling implemented | Implemented |
-| Transient error detection implemented | Implemented |
-| Retry with same idempotency key | Implemented |
+| Timeout handling implemented | IMPLEMENTED |
+| Transient error detection implemented | IMPLEMENTED |
+| Retry with same idempotency key | IMPLEMENTED |
 | Successful idempotent retry | PASS |
 | Actual offline/network interruption recovery | INCONCLUSIVE |
 
 The application should therefore not claim that all network-failure scenarios have been runtime-verified.
 
-## 9. Frontend Quality Checks
+## 10. Frontend Quality Checks
 
-The following commands were executed after the rider dashboard cleanup and database permission-hardening work.
+The frontend quality checks were executed after the responsive redesign of all five interface areas.
 
 ### ESLint
 
@@ -380,7 +482,7 @@ The following commands were executed after the rider dashboard cleanup and datab
 npm run lint
 ```
 
-**Result:** PASS
+**Latest result:** PASS
 
 No ESLint errors were reported.
 
@@ -390,22 +492,32 @@ No ESLint errors were reported.
 npm run build
 ```
 
-**Result:** PASS
+**Latest result:** PASS
 
 The latest build completed successfully:
 
 ```text
 vite v8.3.8 building client environment for production...
-✓ 65 modules transformed.
-dist/index.html                   0.47 kB
-dist/assets/index-BaKegckA.css    7.96 kB
-dist/assets/index-CmEUEZpE.js   448.48 kB
-✓ built in 163ms
+✓ 74 modules transformed.
+dist/index.html                   0.47 kB │ gzip:   0.30 kB
+dist/assets/index-Db3MTQod.css   64.09 kB │ gzip:  11.36 kB
+dist/assets/index-DKi4TbTI.js   490.59 kB │ gzip: 135.33 kB
+✓ built in 153ms
 ```
 
 TypeScript compilation and Vite production bundling both completed successfully.
 
-## 10. Database Migration Validation
+### Source formatting check
+
+The following command was also executed during the Git review:
+
+```powershell
+git diff --check
+```
+
+No whitespace errors were reported. Git displayed a line-ending warning for `src/index.css` indicating that LF may be converted to CRLF on a future Git operation.
+
+## 11. Database Migration Validation
 
 The existing Supabase schema was exported into `supabase/schema.sql`.
 
@@ -436,8 +548,8 @@ The following checks were performed:
 
 | Validation | Result |
 |---|---|
-| Eight application tables created | PASS |
-| RLS enabled on all eight tables | PASS |
+| Eight core application tables created | PASS |
+| RLS enabled on all eight core tables | PASS |
 | Seven public application/trigger functions created | PASS |
 | Critical function execution permissions | PASS |
 | Two database triggers installed and enabled | PASS |
@@ -450,14 +562,43 @@ The migration reset and validation were performed against the local Docker datab
 
 **Migration status:** Both migration files were successfully applied and validated in a clean local Supabase environment. They have not been applied to the hosted database through this migration workflow.
 
-## 11. Final Verification Summary
+## 12. Deployment Verification
+
+The production frontend is deployed through Vercel and connected to the GitHub repository.
+
+Production URL:
+
+https://yumingo-assignment.vercel.app/
+
+The latest responsive UI redesign was committed and pushed to the `main` branch.
+
+Commit:
+
+`346d8db — Redesign all dashboards with responsive Yumingo UI`
+
+The production deployment was subsequently confirmed as working.
+
+This confirms the frontend deployment. It does not imply that the prepared local database migrations were applied to the hosted Supabase project.
+
+## 13. Final Verification Summary
 
 | Testing area | Result |
 |---|---|
-| Authentication and role routing | PASS |
+| Customer authentication and role routing | PASS |
+| Restaurant owner authentication and role routing | PASS |
+| Rider authentication and role routing | PASS |
+| Authentication signup and password reset | PASS |
 | Customer workflows | PASS |
-| Restaurant owner workflows | PASS |
+| Restaurant owner order workflows | PASS |
+| Restaurant menu management | FUNCTIONALITY RETAINED |
 | Rider workflows | PASS |
+| Administrator dashboard presentation | UI VERIFIED |
+| Administrator approval/rejection backend workflows | REQUIRES BACKEND REGRESSION |
+| Responsive customer interface | PASS |
+| Responsive restaurant owner interface | PASS |
+| Responsive administrator interface | VISUAL REVIEW PENDING |
+| Responsive rider interface | PASS |
+| Responsive authentication interface | PASS |
 | Concurrent rider assignment | PASS |
 | Idempotency verification | PASS |
 | RLS and authorization review | PASS for reviewed checks |
@@ -473,8 +614,9 @@ The migration reset and validation were performed against the local Docker datab
 | TypeScript and production build | PASS |
 | Migration application to clean local database | PASS |
 | Migration application to hosted database | NOT PERFORMED |
+| Vercel production deployment | WORKING |
 
-## 12. Known Testing Limitations
+## 14. Known Testing Limitations
 
 1. The network interruption recovery scenario has not been conclusively verified at runtime.
 2. Idempotency retry keys are held in component memory and are not persisted across page reloads.
@@ -484,15 +626,21 @@ The migration reset and validation were performed against the local Docker datab
 6. PostgreSQL Realtime subscriptions for order updates have not been implemented in the frontend.
 7. The prepared database migrations have been validated against a clean local Supabase environment but have not been applied to the hosted Supabase project through this workflow.
 8. A new customer order was not created during the latest post-hardening hosted regression round; order placement had been verified in earlier functional testing.
+9. Administrator approval and rejection backend workflows require a dedicated regression test.
+10. Formal automated cross-browser and end-to-end responsive testing has not been performed.
 
-## 13. Conclusion
+## 15. Conclusion
 
 The main customer, restaurant-owner, and rider workflows were successfully exercised against the hosted Supabase environment.
 
-The implementation also passed the tested concurrency and idempotency scenarios, the reviewed database permission-hardening checks, and the frontend lint and production-build checks.
+Authentication, including the password-reset flow, was also verified. The redesigned customer, restaurant owner, rider, administrator, and authentication interfaces were reviewed, with responsive layouts checked across desktop and mobile for the interfaces listed in the verification summary.
+
+The implementation also passed the tested concurrency and idempotency scenarios, the reviewed database permission-hardening checks, and the latest frontend lint and production-build checks.
 
 Both database migrations were successfully applied to a clean local Supabase environment. The validation confirmed the expected schema, RLS policies, database functions, triggers, and least-privilege permissions.
 
-Cross-role order visibility was verified using database queries and dashboard refreshes. Native PostgreSQL Realtime subscription behaviour has not been implemented or verified.
+Cross-role order visibility was verified using database queries and dashboard refreshes. Native PostgreSQL Realtime subscription behavior has not been implemented or verified.
+
+The administrator interface has been visually reviewed, while its hosted approval and rejection operations still require dedicated backend regression testing.
 
 The remaining limitations are documented above so that the verification results accurately reflect the scope of testing performed.
