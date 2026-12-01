@@ -47,6 +47,7 @@ interface CustomerOrder {
 
 type ApplicationType = 'restaurant' | 'rider'
 type ApplicationStatus = 'pending' | 'approved' | 'rejected'
+type AddressLabel = 'Home' | 'Office' | 'Other'
 
 interface OnboardingApplication {
   id: string
@@ -54,6 +55,41 @@ interface OnboardingApplication {
   status: ApplicationStatus
   created_at: string
   reviewed_at: string | null
+}
+
+interface CustomerAddress {
+  id: string
+  customer_id: string
+  label: AddressLabel
+  recipient_name: string
+  recipient_phone: string
+  address_line: string
+  city: string
+  postal_code: string
+  delivery_instructions: string | null
+  is_default: boolean
+  created_at: string
+  updated_at: string
+}
+
+interface AddressForm {
+  label: AddressLabel
+  recipient_name: string
+  recipient_phone: string
+  address_line: string
+  city: string
+  postal_code: string
+  delivery_instructions: string
+}
+
+const emptyAddressForm: AddressForm = {
+  label: 'Home',
+  recipient_name: '',
+  recipient_phone: '',
+  address_line: '',
+  city: '',
+  postal_code: '',
+  delivery_instructions: '',
 }
 
 const styles: Record<string, CSSProperties> = {
@@ -104,6 +140,15 @@ const styles: Record<string, CSSProperties> = {
     background: '#e7f3ef',
     color: '#08765b',
     border: '1px solid #cce5dc',
+    borderRadius: '7px',
+    padding: '8px 12px',
+    cursor: 'pointer',
+    fontWeight: 600,
+  },
+  dangerButton: {
+    background: '#fff0f0',
+    color: '#b42318',
+    border: '1px solid #f2caca',
     borderRadius: '7px',
     padding: '8px 12px',
     cursor: 'pointer',
@@ -198,6 +243,20 @@ function CustomerDashboard({
   const [success, setSuccess] = useState('')
   const [showApplicationModal, setShowApplicationModal] = useState(false)
 
+  // Saved delivery addresses
+  const [addresses, setAddresses] = useState<CustomerAddress[]>([])
+  const [loadingAddresses, setLoadingAddresses] = useState(true)
+  const [savingAddress, setSavingAddress] = useState(false)
+  const [deletingAddressId, setDeletingAddressId] = useState('')
+  const [settingDefaultId, setSettingDefaultId] = useState('')
+  const [selectedAddressId, setSelectedAddressId] = useState('')
+  const [showAddressForm, setShowAddressForm] = useState(false)
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null)
+  const [addressForm, setAddressForm] =
+    useState<AddressForm>(emptyAddressForm)
+  const [addressError, setAddressError] = useState('')
+  const [addressSuccess, setAddressSuccess] = useState('')
+
   // Onboarding state
   const [application, setApplication] =
     useState<OnboardingApplication | null>(null)
@@ -213,6 +272,10 @@ function CustomerDashboard({
 
   const selectedRestaurant = restaurants.find(
     (restaurant) => restaurant.id === selectedRestaurantId,
+  )
+
+  const selectedAddress = addresses.find(
+    (address) => address.id === selectedAddressId,
   )
 
   const cartItems = useMemo(() => Object.values(cart), [cart])
@@ -232,7 +295,6 @@ function CustomerDashboard({
     [cartItems],
   )
 
-  // Load all restaurants visible to the customer.
   const loadRestaurants = useCallback(async () => {
     setError('')
     setLoadingRestaurants(true)
@@ -271,7 +333,6 @@ function CustomerDashboard({
     }
   }, [])
 
-  // Load the menu for the selected restaurant.
   const loadMenu = useCallback(async () => {
     if (!selectedRestaurantId) {
       setMenuItems([])
@@ -301,7 +362,6 @@ function CustomerDashboard({
     }
   }, [selectedRestaurantId])
 
-  // Load only the authenticated customer's order history.
   const loadOrders = useCallback(async () => {
     setLoadingOrders(true)
 
@@ -338,7 +398,60 @@ function CustomerDashboard({
     }
   }, [customerId])
 
-  // Load the customer's most recent onboarding application.
+  const loadAddresses = useCallback(async () => {
+    setLoadingAddresses(true)
+    setAddressError('')
+
+    try {
+      const { data, error: fetchError } = await supabase
+        .from('customer_addresses')
+        .select(`
+          id,
+          customer_id,
+          label,
+          recipient_name,
+          recipient_phone,
+          address_line,
+          city,
+          postal_code,
+          delivery_instructions,
+          is_default,
+          created_at,
+          updated_at
+        `)
+        .eq('customer_id', customerId)
+        .order('created_at', { ascending: true })
+
+      if (fetchError) throw fetchError
+
+      const loadedAddresses = (data ?? []) as CustomerAddress[]
+      setAddresses(loadedAddresses)
+
+      setSelectedAddressId((current) => {
+        if (
+          current &&
+          loadedAddresses.some((address) => address.id === current)
+        ) {
+          return current
+        }
+
+        return (
+          loadedAddresses.find((address) => address.is_default)?.id ??
+          loadedAddresses[0]?.id ??
+          ''
+        )
+      })
+    } catch (err) {
+      setAddressError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load your saved addresses.',
+      )
+    } finally {
+      setLoadingAddresses(false)
+    }
+  }, [customerId])
+
   const loadApplication = useCallback(async () => {
     setLoadingApplication(true)
     setApplicationError('')
@@ -368,18 +481,17 @@ function CustomerDashboard({
     }
   }, [customerId])
 
-  // Defer initial data loading until after the effects complete.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadRestaurants()
       void loadOrders()
+      void loadAddresses()
       void loadApplication()
     }, 0)
 
     return () => window.clearTimeout(timer)
-  }, [loadRestaurants, loadOrders, loadApplication])
+  }, [loadRestaurants, loadOrders, loadAddresses, loadApplication])
 
-  // Reload menu whenever the selected restaurant changes.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadMenu()
@@ -388,7 +500,6 @@ function CustomerDashboard({
     return () => window.clearTimeout(timer)
   }, [loadMenu])
 
-  // Add an item or increase its quantity.
   function addToCart(menuItem: MenuItem) {
     setError('')
     setSuccess('')
@@ -402,7 +513,6 @@ function CustomerDashboard({
     }))
   }
 
-  // Change quantity or remove an item.
   function updateQuantity(menuItemId: string, change: number) {
     setCart((current) => {
       const existing = current[menuItemId]
@@ -424,15 +534,196 @@ function CustomerDashboard({
       return updated
     })
   }
-  // Place an order with persistent checkout idempotency.
+
+  function startAddAddress() {
+    setEditingAddressId(null)
+    setAddressForm(emptyAddressForm)
+    setAddressError('')
+    setAddressSuccess('')
+    setShowAddressForm(true)
+  }
+
+  function startEditAddress(address: CustomerAddress) {
+    setEditingAddressId(address.id)
+    setAddressForm({
+      label: address.label,
+      recipient_name: address.recipient_name,
+      recipient_phone: address.recipient_phone,
+      address_line: address.address_line,
+      city: address.city,
+      postal_code: address.postal_code,
+      delivery_instructions: address.delivery_instructions ?? '',
+    })
+    setAddressError('')
+    setAddressSuccess('')
+    setShowAddressForm(true)
+  }
+
+  function updateAddressField<K extends keyof AddressForm>(
+    field: K,
+    value: AddressForm[K],
+  ) {
+    setAddressForm((current) => ({
+      ...current,
+      [field]: value,
+    }))
+  }
+
+  async function handleAddressSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAddressError('')
+    setAddressSuccess('')
+
+    const payload = {
+      label: addressForm.label,
+      recipient_name: addressForm.recipient_name.trim(),
+      recipient_phone: addressForm.recipient_phone.trim(),
+      address_line: addressForm.address_line.trim(),
+      city: addressForm.city.trim(),
+      postal_code: addressForm.postal_code.trim(),
+      delivery_instructions:
+        addressForm.delivery_instructions.trim() || null,
+    }
+
+    if (
+      !payload.recipient_name ||
+      !payload.recipient_phone ||
+      !payload.address_line ||
+      !payload.city ||
+      !payload.postal_code
+    ) {
+      setAddressError('Please complete all required address fields.')
+      return
+    }
+
+    if (!/^[0-9+\-\s()]{7,20}$/.test(payload.recipient_phone)) {
+      setAddressError('Please enter a valid contact phone number.')
+      return
+    }
+
+    setSavingAddress(true)
+
+    try {
+      if (editingAddressId) {
+        const { error: updateError } = await supabase
+          .from('customer_addresses')
+          .update(payload)
+          .eq('id', editingAddressId)
+          .eq('customer_id', customerId)
+
+        if (updateError) throw updateError
+
+        setSelectedAddressId(editingAddressId)
+        setAddressSuccess('Address updated successfully.')
+      } else {
+        const { data, error: insertError } = await supabase
+          .from('customer_addresses')
+          .insert({
+            customer_id: customerId,
+            ...payload,
+          })
+          .select('id')
+          .single()
+
+        if (insertError) throw insertError
+
+        if (data?.id) setSelectedAddressId(data.id)
+        setAddressSuccess('Address saved successfully.')
+      }
+
+      setShowAddressForm(false)
+      setEditingAddressId(null)
+      setAddressForm(emptyAddressForm)
+      await loadAddresses()
+    } catch (err) {
+      setAddressError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save the address.',
+      )
+    } finally {
+      setSavingAddress(false)
+    }
+  }
+
+  async function handleSetDefaultAddress(addressId: string) {
+    setAddressError('')
+    setAddressSuccess('')
+    setSettingDefaultId(addressId)
+
+    try {
+      const { error: rpcError } = await supabase.rpc(
+        'set_default_customer_address',
+        { p_address_id: addressId },
+      )
+
+      if (rpcError) throw rpcError
+
+      setSelectedAddressId(addressId)
+      await loadAddresses()
+      setAddressSuccess('Default address updated.')
+    } catch (err) {
+      setAddressError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update the default address.',
+      )
+    } finally {
+      setSettingDefaultId('')
+    }
+  }
+
+  async function handleDeleteAddress(addressId: string) {
+    const address = addresses.find((item) => item.id === addressId)
+    if (!address) return
+
+    const confirmed = window.confirm(
+      `Delete your ${address.label} address? This will not change delivery details on orders you have already placed.`,
+    )
+
+    if (!confirmed) return
+
+    setAddressError('')
+    setAddressSuccess('')
+    setDeletingAddressId(addressId)
+
+    try {
+      const { error: rpcError } = await supabase.rpc(
+        'delete_customer_address',
+        { p_address_id: addressId },
+      )
+
+      if (rpcError) throw rpcError
+
+      if (selectedAddressId === addressId) {
+        setSelectedAddressId('')
+      }
+
+      await loadAddresses()
+      setAddressSuccess('Address deleted successfully.')
+    } catch (err) {
+      setAddressError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to delete the address.',
+      )
+    } finally {
+      setDeletingAddressId('')
+    }
+  }
+
   async function handlePlaceOrder() {
     if (!selectedRestaurantId || cartItems.length === 0) return
+
+    if (!selectedAddressId || !selectedAddress) {
+      setError('Please select or add a delivery address before checkout.')
+      return
+    }
 
     setPlacingOrder(true)
     setError('')
     setSuccess('')
 
-    // Sort items to generate a stable identity for the same cart.
     const items = cartItems
       .map(({ menuItem, quantity }) => ({
         menu_item_id: menuItem.id,
@@ -440,11 +731,12 @@ function CustomerDashboard({
       }))
       .sort((a, b) => a.menu_item_id.localeCompare(b.menu_item_id))
 
-    // This storage key identifies this exact checkout.
-    // It allows the same idempotency key to survive a page refresh.
+    // The address ID is part of the checkout identity. Selecting a
+    // different address creates a different checkout attempt.
     const checkoutSignature = JSON.stringify({
       restaurantId: selectedRestaurantId,
       items,
+      addressId: selectedAddressId,
     })
 
     const storageKey =
@@ -464,6 +756,7 @@ function CustomerDashboard({
           p_restaurant_id: selectedRestaurantId,
           p_items: items,
           p_idempotency_key: idempotencyKey,
+          p_address_id: selectedAddressId,
         },
       )
 
@@ -473,7 +766,6 @@ function CustomerDashboard({
         throw new Error('The order was not created. Please try again.')
       }
 
-      // Remove the key only after the server confirms success.
       sessionStorage.removeItem(storageKey)
 
       setCart({})
@@ -483,8 +775,6 @@ function CustomerDashboard({
 
       await loadOrders()
     } catch (err) {
-      // Keep the key after an uncertain failure.
-      // Retrying the same cart will reuse the same key.
       setError(
         err instanceof Error
           ? `Unable to place order: ${err.message}`
@@ -495,7 +785,6 @@ function CustomerDashboard({
     }
   }
 
-  // Submit a restaurant-owner or rider application.
   async function handleApplicationSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
@@ -604,7 +893,15 @@ function CustomerDashboard({
           </div>
         </div>
 
-        <div className="customer-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <div
+          className="customer-header-actions"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+          }}
+        >
           <button
             type="button"
             style={styles.button}
@@ -658,6 +955,368 @@ function CustomerDashboard({
           </div>
         )}
 
+        {/* Saved delivery addresses */}
+        <section
+          className="customer-section customer-addresses"
+          style={styles.section}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <h2 style={{ marginBottom: '5px' }}>Your Delivery Addresses</h2>
+              <p style={styles.muted}>
+                Save addresses for faster checkout. Your past orders keep their
+                original delivery details.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              style={styles.button}
+              onClick={startAddAddress}
+              disabled={savingAddress}
+            >
+              + Add Address
+            </button>
+          </div>
+
+          {addressError && (
+            <div style={styles.error} role="alert">
+              {addressError}
+            </div>
+          )}
+
+          {addressSuccess && (
+            <div style={styles.success} role="status">
+              {addressSuccess}
+            </div>
+          )}
+
+          {loadingAddresses ? (
+            <p style={styles.muted}>Loading your saved addresses...</p>
+          ) : addresses.length === 0 ? (
+            <div style={styles.card}>
+              <h3>No saved addresses yet</h3>
+              <p style={styles.muted}>
+                Add your first delivery address before placing an order.
+              </p>
+              <button
+                type="button"
+                style={styles.button}
+                onClick={startAddAddress}
+              >
+                Add your first address
+              </button>
+            </div>
+          ) : (
+            <div style={styles.grid}>
+              {addresses.map((address) => {
+                const isSelected = address.id === selectedAddressId
+
+                return (
+                  <article
+                    key={address.id}
+                    style={{
+                      ...styles.card,
+                      border: isSelected
+                        ? '2px solid #08765b'
+                        : '1px solid #e5e9e7',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <strong>{address.label}</strong>
+                      {address.is_default && (
+                        <span
+                          style={{
+                            ...styles.status,
+                            background: '#e4f7ed',
+                            color: '#087443',
+                          }}
+                        >
+                          Default
+                        </span>
+                      )}
+                    </div>
+
+                    <p style={{ marginBottom: '5px' }}>
+                      {address.recipient_name}
+                    </p>
+                    <p style={styles.muted}>{address.recipient_phone}</p>
+                    <p style={styles.muted}>{address.address_line}</p>
+                    <p style={styles.muted}>
+                      {address.city} — {address.postal_code}
+                    </p>
+
+                    {address.delivery_instructions && (
+                      <p style={styles.muted}>
+                        Instructions: {address.delivery_instructions}
+                      </p>
+                    )}
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                        marginTop: '14px',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        style={
+                          isSelected
+                            ? styles.button
+                            : styles.secondaryButton
+                        }
+                        onClick={() => setSelectedAddressId(address.id)}
+                      >
+                        {isSelected ? 'Selected' : 'Deliver here'}
+                      </button>
+
+                      {!address.is_default && (
+                        <button
+                          type="button"
+                          style={styles.secondaryButton}
+                          onClick={() =>
+                            void handleSetDefaultAddress(address.id)
+                          }
+                          disabled={settingDefaultId === address.id}
+                        >
+                          {settingDefaultId === address.id
+                            ? 'Updating...'
+                            : 'Set default'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        style={styles.secondaryButton}
+                        onClick={() => startEditAddress(address)}
+                      >
+                        Edit
+                      </button>
+
+                      <button
+                        type="button"
+                        style={styles.dangerButton}
+                        onClick={() => void handleDeleteAddress(address.id)}
+                        disabled={deletingAddressId === address.id}
+                      >
+                        {deletingAddressId === address.id
+                          ? 'Deleting...'
+                          : 'Delete'}
+                      </button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+
+          {showAddressForm && (
+            <div
+              style={{
+                ...styles.card,
+                marginTop: '18px',
+                maxWidth: '680px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '12px',
+                }}
+              >
+                <h3>
+                  {editingAddressId ? 'Edit address' : 'Add a delivery address'}
+                </h3>
+                <button
+                  type="button"
+                  style={styles.secondaryButton}
+                  onClick={() => {
+                    setShowAddressForm(false)
+                    setEditingAddressId(null)
+                    setAddressError('')
+                  }}
+                  disabled={savingAddress}
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <form onSubmit={(event) => void handleAddressSubmit(event)}>
+                <div style={styles.field}>
+                  <label htmlFor="address-label">Address label</label>
+                  <select
+                    id="address-label"
+                    style={styles.input}
+                    value={addressForm.label}
+                    onChange={(event) =>
+                      updateAddressField(
+                        'label',
+                        event.target.value as AddressLabel,
+                      )
+                    }
+                    disabled={savingAddress}
+                  >
+                    <option value="Home">Home</option>
+                    <option value="Office">Office</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+
+                <div style={styles.field}>
+                  <label htmlFor="address-recipient">Recipient name</label>
+                  <input
+                    id="address-recipient"
+                    style={styles.input}
+                    value={addressForm.recipient_name}
+                    onChange={(event) =>
+                      updateAddressField('recipient_name', event.target.value)
+                    }
+                    placeholder="Name of the person receiving the order"
+                    maxLength={150}
+                    required
+                    disabled={savingAddress}
+                  />
+                </div>
+
+                <div style={styles.field}>
+                  <label htmlFor="address-phone">Contact phone number</label>
+                  <input
+                    id="address-phone"
+                    style={styles.input}
+                    type="tel"
+                    value={addressForm.recipient_phone}
+                    onChange={(event) =>
+                      updateAddressField('recipient_phone', event.target.value)
+                    }
+                    placeholder="Enter contact number"
+                    maxLength={20}
+                    required
+                    disabled={savingAddress}
+                  />
+                </div>
+
+                <div style={styles.field}>
+                  <label htmlFor="address-line">Complete address</label>
+                  <textarea
+                    id="address-line"
+                    style={{
+                      ...styles.input,
+                      minHeight: '85px',
+                      resize: 'vertical',
+                    }}
+                    value={addressForm.address_line}
+                    onChange={(event) =>
+                      updateAddressField('address_line', event.target.value)
+                    }
+                    placeholder="House/flat number, street, area, landmark"
+                    maxLength={500}
+                    required
+                    disabled={savingAddress}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={styles.field}>
+                    <label htmlFor="address-city">City</label>
+                    <input
+                      id="address-city"
+                      style={styles.input}
+                      value={addressForm.city}
+                      onChange={(event) =>
+                        updateAddressField('city', event.target.value)
+                      }
+                      maxLength={100}
+                      required
+                      disabled={savingAddress}
+                    />
+                  </div>
+
+                  <div style={styles.field}>
+                    <label htmlFor="address-postal">Postal code</label>
+                    <input
+                      id="address-postal"
+                      style={styles.input}
+                      value={addressForm.postal_code}
+                      onChange={(event) =>
+                        updateAddressField('postal_code', event.target.value)
+                      }
+                      maxLength={20}
+                      required
+                      disabled={savingAddress}
+                    />
+                  </div>
+                </div>
+
+                <div style={styles.field}>
+                  <label htmlFor="address-instructions">
+                    Delivery instructions (optional)
+                  </label>
+                  <textarea
+                    id="address-instructions"
+                    style={{
+                      ...styles.input,
+                      minHeight: '70px',
+                      resize: 'vertical',
+                    }}
+                    value={addressForm.delivery_instructions}
+                    onChange={(event) =>
+                      updateAddressField(
+                        'delivery_instructions',
+                        event.target.value,
+                      )
+                    }
+                    placeholder="Landmark, gate number, preferred instructions..."
+                    maxLength={500}
+                    disabled={savingAddress}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  style={{
+                    ...styles.button,
+                    opacity: savingAddress ? 0.6 : 1,
+                  }}
+                  disabled={savingAddress}
+                >
+                  {savingAddress
+                    ? 'Saving address...'
+                    : editingAddressId
+                      ? 'Save changes'
+                      : 'Save address'}
+                </button>
+              </form>
+            </div>
+          )}
+        </section>
+
+        {/* Join Yumingo application modal */}
         {showApplicationModal && (
           <div
             className="customer-modal-overlay"
@@ -693,13 +1352,16 @@ function CustomerDashboard({
                 boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
               }}
             >
-              <div className="customer-modal-heading" style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '16px',
-                marginBottom: '18px',
-              }}>
+              <div
+                className="customer-modal-heading"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '16px',
+                  marginBottom: '18px',
+                }}
+              >
                 <h2 id="join-yumingo-title" style={{ margin: 0 }}>
                   Join Yumingo
                 </h2>
@@ -724,216 +1386,231 @@ function CustomerDashboard({
                 </button>
               </div>
 
-          <h3 style={{ marginTop: 0 }}>Become a Yumingo partner</h3>
-          <p style={styles.muted}>
-            Apply to register your restaurant or become a delivery rider.
-            Applications are reviewed by the Yumingo administration team.
-          </p>
+              <h3 style={{ marginTop: 0 }}>Become a Yumingo partner</h3>
+              <p style={styles.muted}>
+                Apply to register your restaurant or become a delivery rider.
+                Applications are reviewed by the Yumingo administration team.
+              </p>
 
-          {applicationError && (
-            <div style={styles.error} role="alert">
-              {applicationError}
-            </div>
-          )}
-
-          {applicationSuccess && (
-            <div style={styles.success} role="status">
-              {applicationSuccess}
-            </div>
-          )}
-
-          {loadingApplication ? (
-            <div style={styles.card}>
-              <p style={styles.muted}>Loading your application status...</p>
-            </div>
-          ) : (
-            <>
-              {application && (
-                <div style={{ ...styles.card, marginBottom: '16px' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '12px',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <strong>
-                      {application.application_type === 'restaurant'
-                        ? 'Restaurant Owner Application'
-                        : 'Delivery Rider Application'}
-                    </strong>
-
-                    <span
-                      style={{
-                        ...styles.status,
-                        ...getStatusStyle(application.status),
-                      }}
-                    >
-                      {application.status}
-                    </span>
-                  </div>
-
-                  <p style={styles.muted}>
-                    Submitted: {formatDate(application.created_at)}
-                  </p>
-
-                  {application.reviewed_at && (
-                    <p style={styles.muted}>
-                      Reviewed: {formatDate(application.reviewed_at)}
-                    </p>
-                  )}
-
-                  {application.status === 'pending' && (
-                    <p style={styles.muted}>
-                      Your application is awaiting review. You can continue
-                      using your customer account while it is being reviewed.
-                    </p>
-                  )}
-
-                  {application.status === 'approved' && (
-                    <p style={styles.muted}>
-                      Your application has been approved. Sign out and sign
-                      back in if your account dashboard has not updated yet.
-                    </p>
-                  )}
-
-                  {application.status === 'rejected' && (
-                    <p style={styles.muted}>
-                      Your previous application was rejected. You may submit
-                      a new application below.
-                    </p>
-                  )}
+              {applicationError && (
+                <div style={styles.error} role="alert">
+                  {applicationError}
                 </div>
               )}
 
-              {canSubmitApplication ? (
-                <form
-                  style={styles.card}
-                  onSubmit={(event) => void handleApplicationSubmit(event)}
-                >
-                  <h3 style={{ marginTop: 0 }}>New application</h3>
+              {applicationSuccess && (
+                <div style={styles.success} role="status">
+                  {applicationSuccess}
+                </div>
+              )}
 
-                  <div style={styles.field}>
-                    <label htmlFor="application-type">
-                      I want to join as
-                    </label>
-                    <select
-                      id="application-type"
-                      value={applicationType}
-                      onChange={(event) =>
-                        setApplicationType(
-                          event.target.value as ApplicationType,
-                        )
-                      }
-                      style={styles.input}
-                      disabled={submittingApplication}
-                    >
-                      <option value="restaurant">Restaurant Owner</option>
-                      <option value="rider">Delivery Rider</option>
-                    </select>
-                  </div>
-
-                  {applicationType === 'restaurant' ? (
-                    <>
-                      <div style={styles.field}>
-                        <label htmlFor="restaurant-name">
-                          Restaurant name
-                        </label>
-                        <input
-                          id="restaurant-name"
-                          type="text"
-                          value={restaurantName}
-                          onChange={(event) =>
-                            setRestaurantName(event.target.value)
-                          }
-                          placeholder="Enter your restaurant name"
-                          style={styles.input}
-                          maxLength={150}
-                          required
-                          disabled={submittingApplication}
-                        />
-                      </div>
-
-                      <div style={styles.field}>
-                        <label htmlFor="restaurant-address">
-                          Restaurant address
-                        </label>
-                        <textarea
-                          id="restaurant-address"
-                          value={restaurantAddress}
-                          onChange={(event) =>
-                            setRestaurantAddress(event.target.value)
-                          }
-                          placeholder="Enter the complete restaurant address"
-                          style={{
-                            ...styles.input,
-                            minHeight: '90px',
-                            resize: 'vertical',
-                          }}
-                          maxLength={500}
-                          required
-                          disabled={submittingApplication}
-                        />
-                      </div>
-                    </>
-                  ) : (
-                    <div style={styles.field}>
-                      <label htmlFor="vehicle-type">Vehicle type</label>
-                      <select
-                        id="vehicle-type"
-                        value={vehicleType}
-                        onChange={(event) => setVehicleType(event.target.value)}
-                        style={styles.input}
-                        required
-                        disabled={submittingApplication}
+              {loadingApplication ? (
+                <div style={styles.card}>
+                  <p style={styles.muted}>
+                    Loading your application status...
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {application && (
+                    <div style={{ ...styles.card, marginBottom: '16px' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '12px',
+                          flexWrap: 'wrap',
+                        }}
                       >
-                        <option value="">Select your vehicle</option>
-                        <option value="Bicycle">Bicycle</option>
-                        <option value="Motorcycle">Motorcycle</option>
-                        <option value="Scooter">Scooter</option>
-                        <option value="Electric Vehicle">Electric Vehicle</option>
-                        <option value="Other">Other</option>
-                      </select>
+                        <strong>
+                          {application.application_type === 'restaurant'
+                            ? 'Restaurant Owner Application'
+                            : 'Delivery Rider Application'}
+                        </strong>
+
+                        <span
+                          style={{
+                            ...styles.status,
+                            ...getStatusStyle(application.status),
+                          }}
+                        >
+                          {application.status}
+                        </span>
+                      </div>
+
+                      <p style={styles.muted}>
+                        Submitted: {formatDate(application.created_at)}
+                      </p>
+
+                      {application.reviewed_at && (
+                        <p style={styles.muted}>
+                          Reviewed: {formatDate(application.reviewed_at)}
+                        </p>
+                      )}
+
+                      {application.status === 'pending' && (
+                        <p style={styles.muted}>
+                          Your application is awaiting review. You can
+                          continue using your customer account while it is
+                          being reviewed.
+                        </p>
+                      )}
+
+                      {application.status === 'approved' && (
+                        <p style={styles.muted}>
+                          Your application has been approved. Sign out and
+                          sign back in if your account dashboard has not
+                          updated yet.
+                        </p>
+                      )}
+
+                      {application.status === 'rejected' && (
+                        <p style={styles.muted}>
+                          Your previous application was rejected. You may
+                          submit a new application below.
+                        </p>
+                      )}
                     </div>
                   )}
 
-                  <p style={styles.muted}>
-                    Your application will be reviewed by an administrator.
-                    Your account permissions will only change after approval.
-                  </p>
+                  {canSubmitApplication ? (
+                    <form
+                      style={styles.card}
+                      onSubmit={(event) =>
+                        void handleApplicationSubmit(event)
+                      }
+                    >
+                      <h3 style={{ marginTop: 0 }}>New application</h3>
 
-                  <button
-                    type="submit"
-                    style={{
-                      ...styles.button,
-                      opacity: submittingApplication ? 0.6 : 1,
-                    }}
-                    disabled={submittingApplication}
-                  >
-                    {submittingApplication
-                      ? 'Submitting application...'
-                      : 'Submit application'}
-                  </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  style={styles.secondaryButton}
-                  onClick={() => void loadApplication()}
-                  disabled={loadingApplication}
-                >
-                  Refresh application status
-                </button>
+                      <div style={styles.field}>
+                        <label htmlFor="application-type">
+                          I want to join as
+                        </label>
+                        <select
+                          id="application-type"
+                          value={applicationType}
+                          onChange={(event) =>
+                            setApplicationType(
+                              event.target.value as ApplicationType,
+                            )
+                          }
+                          style={styles.input}
+                          disabled={submittingApplication}
+                        >
+                          <option value="restaurant">Restaurant Owner</option>
+                          <option value="rider">Delivery Rider</option>
+                        </select>
+                      </div>
+
+                      {applicationType === 'restaurant' ? (
+                        <>
+                          <div style={styles.field}>
+                            <label htmlFor="restaurant-name">
+                              Restaurant name
+                            </label>
+                            <input
+                              id="restaurant-name"
+                              type="text"
+                              value={restaurantName}
+                              onChange={(event) =>
+                                setRestaurantName(event.target.value)
+                              }
+                              placeholder="Enter your restaurant name"
+                              style={styles.input}
+                              maxLength={150}
+                              required
+                              disabled={submittingApplication}
+                            />
+                          </div>
+
+                          <div style={styles.field}>
+                            <label htmlFor="restaurant-address">
+                              Restaurant address
+                            </label>
+                            <textarea
+                              id="restaurant-address"
+                              value={restaurantAddress}
+                              onChange={(event) =>
+                                setRestaurantAddress(event.target.value)
+                              }
+                              placeholder="Enter the complete restaurant address"
+                              style={{
+                                ...styles.input,
+                                minHeight: '90px',
+                                resize: 'vertical',
+                              }}
+                              maxLength={500}
+                              required
+                              disabled={submittingApplication}
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <div style={styles.field}>
+                          <label htmlFor="vehicle-type">Vehicle type</label>
+                          <select
+                            id="vehicle-type"
+                            value={vehicleType}
+                            onChange={(event) =>
+                              setVehicleType(event.target.value)
+                            }
+                            style={styles.input}
+                            required
+                            disabled={submittingApplication}
+                          >
+                            <option value="">Select your vehicle</option>
+                            <option value="Bicycle">Bicycle</option>
+                            <option value="Motorcycle">Motorcycle</option>
+                            <option value="Scooter">Scooter</option>
+                            <option value="Electric Vehicle">
+                              Electric Vehicle
+                            </option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+                      )}
+
+                      <p style={styles.muted}>
+                        Your application will be reviewed by an administrator.
+                        Your account permissions will only change after
+                        approval.
+                      </p>
+
+                      <button
+                        type="submit"
+                        style={{
+                          ...styles.button,
+                          opacity: submittingApplication ? 0.6 : 1,
+                        }}
+                        disabled={submittingApplication}
+                      >
+                        {submittingApplication
+                          ? 'Submitting application...'
+                          : 'Submit application'}
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      style={styles.secondaryButton}
+                      onClick={() => void loadApplication()}
+                      disabled={loadingApplication}
+                    >
+                      Refresh application status
+                    </button>
+                  )}
+                </>
               )}
-            </>
-          )}
             </section>
           </div>
         )}
 
-        <section className="customer-section customer-restaurants" style={styles.section}>
+        {/* Restaurants */}
+        <section
+          className="customer-section customer-restaurants"
+          style={styles.section}
+        >
           <h2>Restaurants</h2>
 
           {loadingRestaurants ? (
@@ -992,8 +1669,12 @@ function CustomerDashboard({
           )}
         </section>
 
+        {/* Menu */}
         {selectedRestaurant && (
-          <section className="customer-section customer-menu" style={styles.section}>
+          <section
+            className="customer-section customer-menu"
+            style={styles.section}
+          >
             <h2>Menu — {selectedRestaurant.name}</h2>
 
             {loadingMenu ? (
@@ -1005,7 +1686,11 @@ function CustomerDashboard({
             ) : (
               <div style={styles.grid}>
                 {menuItems.map((item) => (
-                  <article className="customer-card" key={item.id} style={styles.card}>
+                  <article
+                    className="customer-card"
+                    key={item.id}
+                    style={styles.card}
+                  >
                     <h3>{item.name}</h3>
                     <p style={{ fontWeight: 700 }}>
                       {formatPrice(item.price_cents)}
@@ -1025,7 +1710,11 @@ function CustomerDashboard({
           </section>
         )}
 
-        <section className="customer-section customer-cart" style={styles.section}>
+        {/* Cart and checkout */}
+        <section
+          className="customer-section customer-cart"
+          style={styles.section}
+        >
           <h2>Your Cart ({cartQuantity} items)</h2>
 
           {cartItems.length === 0 ? (
@@ -1098,6 +1787,63 @@ function CustomerDashboard({
                 <span>{formatPrice(cartTotal)}</span>
               </div>
 
+              <div
+                style={{
+                  marginTop: '18px',
+                  padding: '14px',
+                  borderRadius: '8px',
+                  background: '#f5f7f8',
+                }}
+              >
+                <strong>Delivering to</strong>
+
+                {selectedAddress ? (
+                  <>
+                    <p style={{ marginBottom: '4px' }}>
+                      {selectedAddress.label} — {selectedAddress.recipient_name}
+                    </p>
+                    <p style={styles.muted}>
+                      {selectedAddress.address_line}, {selectedAddress.city},{' '}
+                      {selectedAddress.postal_code}
+                    </p>
+                    <button
+                      type="button"
+                      style={styles.secondaryButton}
+                      onClick={() => {
+                        document
+                          .querySelector('.customer-addresses')
+                          ?.scrollIntoView({ behavior: 'smooth' })
+                      }}
+                    >
+                      Change address
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p style={styles.muted}>
+                      Select a saved address or add a new one to continue.
+                    </p>
+                    <button
+                      type="button"
+                      style={styles.secondaryButton}
+                      onClick={() => {
+                        if (addresses.length === 0) {
+                          startAddAddress()
+                        } else {
+                          document
+                            .querySelector('.customer-addresses')
+                            ?.scrollIntoView({ behavior: 'smooth' })
+                        }
+                      }}
+                    >
+                      {addresses.length === 0
+                        ? 'Add delivery address'
+                        : 'Select delivery address'}
+                    </button>
+                  </>
+                )}
+              </div>
+
               <button
                 type="button"
                 style={{
@@ -1107,7 +1853,12 @@ function CustomerDashboard({
                   opacity: placingOrder ? 0.6 : 1,
                 }}
                 onClick={() => void handlePlaceOrder()}
-                disabled={placingOrder || cartItems.length === 0}
+                disabled={
+                  placingOrder ||
+                  cartItems.length === 0 ||
+                  !selectedAddressId ||
+                  loadingAddresses
+                }
               >
                 {placingOrder ? 'Placing Order...' : 'Place Order'}
               </button>
@@ -1115,7 +1866,11 @@ function CustomerDashboard({
           )}
         </section>
 
-        <section className="customer-section customer-orders" style={styles.section}>
+        {/* Order history */}
+        <section
+          className="customer-section customer-orders"
+          style={styles.section}
+        >
           <div
             style={{
               display: 'flex',
@@ -1147,7 +1902,11 @@ function CustomerDashboard({
           ) : (
             <div style={{ display: 'grid', gap: '14px' }}>
               {orders.map((order) => (
-                <article className="customer-card" key={order.id} style={styles.card}>
+                <article
+                  className="customer-card"
+                  key={order.id}
+                  style={styles.card}
+                >
                   <div
                     style={{
                       display: 'flex',
