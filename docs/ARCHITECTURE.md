@@ -43,32 +43,32 @@ The frontend communicates with Supabase through the Supabase JavaScript client.
 ```text
                        React Application
                               |
-                       Supabase Auth
+                        Supabase Auth
                               |
-                      Session Management
+                       Session Management
                               |
-                       Role Verification
+                        Role Verification
                               |
-        +---------------------+---------------------+
-        |          |          |          |          |
-     Customer  Restaurant   Rider      Admin
-    Dashboard   Dashboard  Dashboard  Dashboard
-        |          |          |          |
-        +----------+----------+----------+
+         +---------------------+---------------------+
+         |          |          |          |          |
+      Customer  Restaurant   Rider      Admin
+     Dashboard   Dashboard  Dashboard  Dashboard
+         |          |          |          |
+         +----------+----------+----------+
                               |
-                       Supabase Client
+                        Supabase Client
                               |
-                       Supabase Platform
+                        Supabase Platform
                               |
-                 +------------+------------+
-                 |                         |
-             Supabase Auth             PostgreSQL
+                  +------------+------------+
+                  |                         |
+              Supabase Auth             PostgreSQL
                                            |
-                                     RLS Policies
+                                      RLS Policies
                                            |
-                                      RPC Functions
+                                       RPC Functions
                                            |
-                                  Business Transactions
+                                   Business Transactions
 ```
 
 The frontend handles presentation, user interaction, authentication state, and data fetching.
@@ -131,7 +131,7 @@ The frontend role checks provide application navigation and user experience cont
 
 ## 5. Database Design
 
-The application uses PostgreSQL tables to represent users, restaurants, menus, orders, onboarding applications, and delivery assignments.
+The application uses PostgreSQL tables to represent users, restaurants, menus, orders, customer delivery addresses, onboarding applications, administrative authorization, and delivery assignments.
 
 ### Main tables
 
@@ -144,8 +144,10 @@ The application uses PostgreSQL tables to represent users, restaurants, menus, o
 | `orders` | Main order records and lifecycle status |
 | `order_items` | Individual items belonging to an order |
 | `order_assignments` | Rider-to-order assignment records and idempotency information |
-| `order_delivery_details` | Delivery-related information |
+| `order_delivery_details` | Delivery information, address snapshots, and saved-address references |
+| `customer_addresses` | Saved delivery addresses belonging to customers |
 | `onboarding_applications` | Restaurant and rider onboarding submissions and review status |
+| `admin_users` | Administrative authorization records |
 
 ### Main relationships
 
@@ -156,7 +158,11 @@ The application uses PostgreSQL tables to represent users, restaurants, menus, o
 - An order contains multiple order items.
 - An order can be assigned to a rider.
 - Order assignment records preserve assignment and completion information.
+- A customer can save multiple delivery addresses.
+- Each saved delivery address belongs to its customer.
+- An order can reference a saved delivery address, while `order_delivery_details` preserves the delivery address information associated with that order.
 - Users can submit onboarding applications for restaurant or rider access.
+- Administrative authorization is maintained separately through `admin_users` records.
 
 Prices are represented in integer cents/paise rather than floating-point values. This avoids floating-point precision problems in monetary calculations.
 
@@ -202,11 +208,12 @@ The rider assignment operation also updates the order's rider information as par
 4. The customer selects a restaurant.
 5. Available menu items are retrieved.
 6. Items are added to a client-side cart.
-7. The customer submits the order.
-8. The frontend calls the `place_order` PostgreSQL RPC.
-9. The database validates the customer, restaurant, menu items, quantities, and prices.
-10. The database calculates the authoritative total and creates the order and its order items.
-11. The customer can view order history and order status.
+7. The customer manages or selects a saved delivery address.
+8. The customer submits the order with the selected delivery address.
+9. The frontend calls the `place_order` PostgreSQL RPC with the restaurant, cart items, idempotency key, and selected address ID.
+10. The database validates the authenticated customer, restaurant, menu items, quantities, and prices.
+11. The database calculates the authoritative total and creates the order, order items, and associated delivery address details.
+12. The customer can view order history and order status.
 
 **Important pricing rule:** The cart total shown in the frontend is an estimate for display. The database calculates the authoritative order total. The client does not decide the final amount stored in the order.
 
@@ -218,6 +225,12 @@ Restaurant approval and restaurant availability are separate concepts.
 - Restaurant owners can manage their restaurant's availability.
 - Availability controls whether the restaurant can accept new orders.
 - Menu-item availability is managed separately by the restaurant owner.
+
+### Saved delivery addresses
+
+Customers can maintain saved delivery addresses and select an address during checkout.
+
+The selected address is passed to the `place_order` database function. Delivery information associated with the created order is preserved in `order_delivery_details`, so the order retains its delivery address information independently of subsequent changes to a saved address.
 
 ## 8. Restaurant Owner Workflow
 
@@ -264,9 +277,31 @@ The `accept_order` function:
 
 Unique indexes provide additional protection against duplicate active assignments and duplicate rider/idempotency-key combinations.
 
-The frontend generates an idempotency key and retains it in a React ref while retrying an uncertain request. This allows a retry to reuse the original key during the current component session.
+### Rider acceptance idempotency-key handling
 
-**Known limitation:** The current key is held in memory. A page reload can discard it, so retry recovery across reloads is not guaranteed.
+The rider dashboard generates an idempotency key for an order acceptance attempt and stores it in a React `useRef`, indexed by order ID.
+
+- The same key is reused across automatic retry attempts.
+- Manual retries reuse the existing key while the dashboard component remains mounted.
+- The key is removed after successful acceptance.
+- The key is held in component memory and does not survive a page reload or component remount.
+
+This allows retries during the current component session to reuse the original request identity.
+
+**Known limitation:** If the page reloads or the component remounts before the outcome is recovered, the in-memory rider acceptance key can be lost. Retry recovery across reloads is therefore not guaranteed.
+
+### Customer checkout idempotency-key handling
+
+Customer checkout uses a separate idempotency mechanism.
+
+- The frontend generates a UUID for the checkout attempt.
+- The key is stored in `sessionStorage`.
+- Its storage key is scoped to the customer, restaurant, canonical cart items, and selected delivery address.
+- The same checkout attempt can reuse its key after a reload within the same browser tab session.
+- The key is removed after successful order creation.
+- The key is not permanent and does not survive the end of the browser tab session.
+
+Customer checkout and rider acceptance therefore use different key-storage and recovery mechanisms.
 
 ## 10. Administrator Workflow
 
@@ -279,7 +314,7 @@ The administrator dashboard provides an interface for reviewing onboarding appli
 5. The administrator can review the submitted application details.
 6. Approval and rejection actions are available in the interface.
 
-**Verification note:** The administrator dashboard UI has been reviewed. The backend approval and rejection workflows require further regression verification before being considered fully validated.
+The onboarding approval and rejection functions, together with the relevant database-backed role protections, have been reviewed as part of the database security audit. This verification does not imply exhaustive end-to-end testing of every administrative scenario.
 
 ## 11. Authentication and Onboarding
 
@@ -317,6 +352,7 @@ Examples:
 - Riders can view eligible pickup orders and their own active deliveries.
 - Administrators can review and process onboarding applications.
 - Order assignment and delivery information is restricted to relevant participants.
+- Customers can access their own saved delivery addresses.
 
 ### Role escalation protection
 
@@ -352,10 +388,14 @@ The rider acceptance workflow includes:
 
 - A 10-second request timeout.
 - Detection of transient network and server errors.
-- A maximum of two retry attempts.
+- A maximum of two total acceptance attempts.
 - Backoff between retry attempts.
-- Reuse of the same idempotency key during retries.
+- Reuse of the same idempotency key during automatic retries.
 - A recovery message when the outcome of a request is uncertain.
+
+The retry backoff uses an exponential delay based on the attempt number.
+
+The timeout and retry limits are implemented in `src/components/RiderDashboard.tsx` through `REQUEST_TIMEOUT_MS` and `MAX_ACCEPT_ATTEMPTS`.
 
 After uncertain delivery-status updates, the dashboard reloads database state to avoid relying solely on the response received by the client.
 
@@ -441,20 +481,23 @@ Production deployment uses the configured production Supabase project. Privilege
 
 ## 17. Known Limitations and Future Improvements
 
-1. Idempotency keys are stored in component memory and do not survive a page reload.
-2. Runtime network-failure recovery requires additional end-to-end verification.
-3. Supabase Realtime subscriptions for order updates are not currently implemented in the frontend.
-4. Formal load and stress testing has not been performed.
-5. Automated end-to-end test coverage can be expanded.
-6. Production monitoring and observability can be improved.
+### Known limitations
 
-Potential future improvements include:
+1. Customer checkout idempotency keys are stored in `sessionStorage`. They survive reloads within the same browser tab session but are not permanent.
+2. Rider acceptance idempotency keys are stored in component memory using a React `useRef`. They do not survive a page reload or component remount.
+3. Runtime network-failure recovery requires additional end-to-end verification.
+4. Supabase Realtime subscriptions for order updates are not currently implemented in the frontend.
+5. Formal load and stress testing has not been performed.
+6. Automated end-to-end test coverage can be expanded.
+7. Production monitoring and observability can be improved.
 
-- Persisting idempotency keys across browser reloads.
-- Integrating Supabase Realtime for order and assignment updates.
-- Expanding automated integration and end-to-end tests.
-- Introducing load and stress testing.
-- Improving production monitoring and observability.
+### Potential future improvements
+
+- Persist rider acceptance idempotency keys across browser reloads.
+- Integrate Supabase Realtime for order and assignment updates.
+- Expand automated integration and end-to-end tests.
+- Introduce load and stress testing.
+- Improve production monitoring and observability.
 
 ## 18. Engineering Verification
 
@@ -464,7 +507,8 @@ The project has been tested through role-based workflows:
 - Restaurant ownership verification, availability management, menu management, and order-status progression.
 - Rider authentication, availability, order acceptance, pickup, and delivery completion.
 - Administrator onboarding application review and processing.
-- Concurrent rider acceptance and idempotent retry behavior.
+- Database safeguards for concurrent rider assignment, including transactional locking and active-assignment uniqueness constraints.
+- Idempotent retry behavior.
 - RLS and application-role regression checks.
 - Responsive interface behavior across desktop and mobile devices.
 

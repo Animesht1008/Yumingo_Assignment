@@ -14,7 +14,10 @@ The application combines a responsive user interface with PostgreSQL-backed busi
 - Explore restaurant menus, items, and prices.
 - Add items to a shopping cart.
 - Increase, decrease, and remove cart items.
+- Create and manage saved delivery addresses.
+- Select a saved delivery address during checkout.
 - Place orders through a database-backed operation.
+- Preserve delivery-address details with the order.
 - View order history and order status.
 - Submit an application to join Yumingo as a restaurant or rider.
 - Use a responsive interface across desktop and mobile devices.
@@ -85,32 +88,32 @@ Yumingo follows a frontend-to-Supabase architecture.
 ```text
                   React Application
                          |
-                  Supabase Auth
+                   Supabase Auth
                          |
-                  Session Handling
+                   Session Handling
                          |
-                  Role Verification
+                   Role Verification
                          |
-       +-----------------+-----------------+
-       |          |          |              |
-    Customer   Restaurant   Rider          Admin
-    Dashboard   Dashboard  Dashboard     Dashboard
-       |          |          |              |
-       +----------+----------+--------------+
+        +----------------+----------------+
+        |                |                |
+     Customer        Restaurant         Rider          Admin
+     Dashboard        Dashboard       Dashboard      Dashboard
+        |                |                |              |
+        +----------------+----------------+--------------+
                          |
-                  Supabase Client
+                   Supabase Client
                          |
-                  Supabase Platform
+                   Supabase Platform
                          |
-              +----------+----------+
-              |                     |
-          Supabase Auth          PostgreSQL
-                                      |
-                                  RLS Policies
-                                      |
-                                  Database RPCs
-                                      |
-                              Business Operations
+               +---------+---------+
+               |                   |
+           Supabase Auth        PostgreSQL
+                                   |
+                               RLS Policies
+                                   |
+                               Database RPCs
+                                   |
+                            Business Operations
 ```
 
 The frontend handles presentation, user interaction, authentication state, and data retrieval. Critical business operations are enforced at the database layer.
@@ -154,7 +157,10 @@ The application uses PostgreSQL tables for its main entities.
 | `orders` | Customer orders and lifecycle status |
 | `order_items` | Individual items in an order |
 | `order_assignments` | Rider assignment and idempotency records |
-| `order_delivery_details` | Delivery-related information |
+| `order_delivery_details` | Delivery-related information and address snapshots |
+| `customer_addresses` | Customers' saved delivery addresses |
+| `onboarding_applications` | Restaurant and rider onboarding applications |
+| `admin_users` | Administrative authorization records |
 
 Prices are stored as integer cents/paise to avoid floating-point precision issues.
 
@@ -181,12 +187,15 @@ Prices are stored as integer cents/paise to avoid floating-point precision issue
 - Privileged database operations are restricted to authenticated users.
 
 ### Atomic Order Assignment
+
 The `accept_order` function uses transactional processing, advisory locking, idempotency-key validation, and database constraints to prevent multiple riders from claiming the same available order.
 
 ### Secure Order Creation
+
 The `place_order` function validates the authenticated customer, restaurant availability, menu items, and quantities. It calculates the authoritative total and creates the order and its associated items.
 
 ### Frontend Credentials
+
 The frontend uses the Supabase project URL and publishable key. A Supabase service-role key must never be exposed in frontend code or browser environment variables.
 
 ## Project Structure
@@ -205,6 +214,11 @@ Yumingo_Assignment/
 ├── public/
 │
 ├── src/
+│   ├── assets/
+│   │   ├── hero.png
+│   │   ├── react.svg
+│   │   └── vite.svg
+│   │
 │   ├── components/
 │   │   ├── auth/
 │   │   │   └── AuthScreen.tsx
@@ -232,6 +246,7 @@ Yumingo_Assignment/
 │   │   ├── databaseOrder.ts
 │   │   └── order.ts
 │   │
+│   ├── App.css
 │   ├── App.tsx
 │   ├── index.css
 │   └── main.tsx
@@ -333,7 +348,7 @@ Verified areas include:
 - Customer cart and order placement.
 - Restaurant order-status progression.
 - Rider order acceptance and delivery completion.
-- Concurrent rider assignment.
+- Database safeguards for concurrent rider assignment, including transactional locking and active-assignment uniqueness constraints.
 - Idempotent order-acceptance retries.
 - RLS and database privilege checks.
 - Responsive UI behavior across desktop and mobile.
@@ -355,7 +370,7 @@ The production application uses:
 - **Backend and Database:** Supabase
 - **Source Control:** GitHub
 
-The frontend is deployed at:
+The production application is deployed at:
 
 https://yumingo-assignment.vercel.app/
 
@@ -363,7 +378,8 @@ For environment configuration and deployment instructions, see [docs/DEPLOYMENT.
 
 ## Known Limitations
 
-- Idempotency keys are currently held in frontend memory and do not survive a page reload.
+- Customer checkout idempotency keys are stored in `sessionStorage`, scoped to the customer, restaurant, cart items, and selected delivery address. They are reused for retries of the same checkout attempt and removed after successful order creation. They survive a page reload within the same browser tab session, but are not intended as permanent storage.
+- Rider acceptance idempotency keys are held in component memory using a React ref. They are reused across automatic retries and subsequent manual retries while the component remains mounted, then removed after successful acceptance. They do not survive a page reload or component remount.
 - Runtime verification of actual network-interruption recovery remains inconclusive.
 - PostgreSQL Realtime subscriptions are not currently integrated into the frontend order-update workflow.
 - Formal load and stress testing has not been performed.
@@ -373,7 +389,7 @@ These limitations distinguish verified functionality from possible future improv
 
 ## Future Improvements
 
-- Persist idempotency keys across browser reloads.
+- Persist rider acceptance idempotency keys across browser reloads.
 - Integrate Supabase Realtime for order updates.
 - Expand automated integration and end-to-end testing.
 - Introduce load and stress testing.
