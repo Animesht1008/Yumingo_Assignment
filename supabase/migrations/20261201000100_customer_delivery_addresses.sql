@@ -131,7 +131,7 @@ WITH CHECK (
 -- 6. Restrict table privileges.
 
 REVOKE ALL ON TABLE public.customer_addresses
-FROM PUBLIC, anon, authenticated;
+FROM PUBLIC, anon, authenticated, service_role;
 
 GRANT SELECT
 ON TABLE public.customer_addresses

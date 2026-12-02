@@ -28,3 +28,8 @@ Thumbs.db
 # Supabase local CLI metadata
 supabase/.temp/
 supabase/snippets/
+
+#docs
+docs/PRODUCTION SECURITY AND DB INTEGRITY Audit.md
+
+yumingo-migrations-final-review.zip

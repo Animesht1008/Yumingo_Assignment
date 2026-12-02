@@ -98,8 +98,12 @@ BEGIN
                 USING ERRCODE = '22023';
         END IF;
 
-        IF length(v_item->>'quantity') > 2
-           OR (v_item->>'quantity')::integer > 99 THEN
+        IF length(v_item->>'quantity') > 2 THEN
+            RAISE EXCEPTION 'Maximum quantity per item is 99'
+                USING ERRCODE = '22023';
+        END IF;
+
+        IF (v_item->>'quantity')::integer > 99 THEN
             RAISE EXCEPTION 'Maximum quantity per item is 99'
                 USING ERRCODE = '22023';
         END IF;
@@ -153,7 +157,7 @@ BEGIN
     FROM (
         SELECT
             (value->>'menu_item_id')::uuid AS menu_item_id,
-            SUM((value->>'quantity')::integer)::integer AS quantity
+            SUM((value->>'quantity')::integer)::bigint AS quantity
         FROM jsonb_array_elements(v_normalized_items)
         GROUP BY (value->>'menu_item_id')::uuid
     ) AS grouped;
@@ -213,7 +217,7 @@ BEGIN
             FROM (
                 SELECT
                     oi.menu_item_id,
-                    SUM(oi.quantity)::integer AS quantity
+                    SUM(oi.quantity)::bigint AS quantity
                 FROM public.order_items AS oi
                 WHERE oi.order_id = v_existing_order_id
                 GROUP BY oi.menu_item_id

@@ -93,8 +93,12 @@ BEGIN
                 USING ERRCODE = '22023';
         END IF;
 
-        IF length(v_item->>'quantity') > 2
-           OR (v_item->>'quantity')::integer > 99 THEN
+        IF length(v_item->>'quantity') > 2 THEN
+            RAISE EXCEPTION 'Maximum quantity per item is 99'
+                USING ERRCODE = '22023';
+        END IF;
+
+        IF (v_item->>'quantity')::integer > 99 THEN
             RAISE EXCEPTION 'Maximum quantity per item is 99'
                 USING ERRCODE = '22023';
         END IF;
@@ -150,7 +154,7 @@ BEGIN
     FROM (
         SELECT
             (value->>'menu_item_id')::uuid AS menu_item_id,
-            SUM((value->>'quantity')::integer)::integer AS quantity
+            SUM((value->>'quantity')::integer)::bigint AS quantity
         FROM jsonb_array_elements(v_normalized_items)
         GROUP BY (value->>'menu_item_id')::uuid
     ) AS grouped;
@@ -158,7 +162,7 @@ BEGIN
     IF EXISTS (
         SELECT 1
         FROM jsonb_array_elements(v_requested_items) AS item(value)
-        WHERE (item.value->>'quantity')::integer > 99
+        WHERE (item.value->>'quantity')::bigint > 99
     ) THEN
         RAISE EXCEPTION 'Maximum combined quantity per item is 99'
             USING ERRCODE = '22023';
@@ -228,7 +232,7 @@ BEGIN
             FROM (
                 SELECT
                     oi.menu_item_id,
-                    SUM(oi.quantity)::integer AS quantity
+                    SUM(oi.quantity)::bigint AS quantity
                 FROM public.order_items AS oi
                 WHERE oi.order_id = v_existing_order_id
                 GROUP BY oi.menu_item_id
@@ -244,43 +248,13 @@ BEGIN
         END IF;
 
         -- Legacy order fallback: old orders have no stored address_id.
-
-        SELECT
-            id,
-            recipient_name,
-            recipient_phone,
-            address_line,
-            city,
-            postal_code,
-            delivery_instructions
-        INTO v_address
-        FROM public.customer_addresses
-        WHERE id = p_address_id
-          AND customer_id = v_customer_id
-        FOR SHARE;
-
-        IF NOT FOUND THEN
-            RAISE EXCEPTION
-                'Saved delivery address not found for this earlier checkout'
-                USING ERRCODE = '22023';
-        END IF;
-
-        v_address_snapshot := jsonb_build_object(
-            'address_id', v_address.id,
-            'recipient_name', v_address.recipient_name,
-            'recipient_phone', v_address.recipient_phone,
-            'address_line', v_address.address_line,
-            'city', v_address.city,
-            'postal_code', v_address.postal_code,
-            'delivery_instructions', v_address.delivery_instructions
-        );
+        -- Their original fingerprint contains only the restaurant and legacy cart,
+        -- so do not look up the current address when replaying the old request.
 
         v_fingerprint := md5(
             p_restaurant_id::text
             || ':'
             || v_legacy_normalized_items::text
-            || ':'
-            || v_address_snapshot::text
         );
 
         IF v_existing_fingerprint IS DISTINCT FROM v_fingerprint THEN
